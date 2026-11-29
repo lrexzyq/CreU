@@ -29993,19 +29993,31 @@ end
 end
 do
 local function fn35()
-return function(arg, arg2, arg3)
+return function(origin, part, targetPosition)
+if part == nil or not part:IsA("BasePart") then
+return nil
+end
+local ok, objectSpace = pcall(function()
 local raycastParams = RaycastParams.new()
 raycastParams.FilterType = Enum.RaycastFilterType.Include
-raycastParams.FilterDescendantsInstances = { arg2 }
-local hit = workspace:Raycast(arg, arg3 - arg, raycastParams)
-if hit == nil then
-return nil
+raycastParams.FilterDescendantsInstances = { part }
+local hit = workspace:Raycast(origin, targetPosition - origin, raycastParams)
+if hit ~= nil then
+return part.CFrame:PointToObjectSpace(hit.Position)
 end
-local v115 = arg2.CFrame:PointToObjectSpace(hit.Position)
-if v115 == Vector3.zero then
 return nil
+end)
+if ok and typeof(objectSpace) == "Vector3" then
+return objectSpace
 end
-return v115
+local fallbackOk, fallback = pcall(function()
+local closestPoint = part:GetClosestPointOnSurface(origin)
+return part.CFrame:PointToObjectSpace(closestPoint)
+end)
+if fallbackOk and typeof(fallback) == "Vector3" then
+return fallback
+end
+return nil
 end
 end
 
@@ -32873,7 +32885,7 @@ end
 return dg.c
 end
 end
-do -- dh
+do
 local function fn35()
 local v115 = tbl17.cf()
 local v116 = tbl17.cn()
@@ -32902,7 +32914,29 @@ local v133 = tbl17.dg()
 local data = v120.Data
 local get = v118.get
 local set = v118.set
-local function fn36(I,W)local N=workspace.CurrentCamera;local P=math.rad(N.FieldOfView)/N.ViewportSize.Y;N= get (); set (Vector2.new(N.X-W*P,N.Y-I*P));end
+local function fn36(I,W)
+local camera = workspace.CurrentCamera
+if camera == nil then return end
+local current = get()
+local currentLook = CFrame.fromOrientation(current.X, current.Y, 0).LookVector
+local aimOrigin3 = camera:WorldToViewportPoint(camera.CFrame.Position + currentLook * 1000)
+local targetX = aimOrigin3.X + I
+local targetY = aimOrigin3.Y + W
+local viewport = camera.ViewportSize
+if viewport.X <= 0 or viewport.Y <= 0 then return end
+local okRay, ray = pcall(function()
+return camera:ViewportPointToRay(targetX, targetY)
+end)
+if not okRay or ray == nil then return end
+local direction = ray.Direction
+local magnitude = direction.Magnitude
+if magnitude <= 1e-7 then return end
+direction = direction / magnitude
+local pitch = math.asin(math.clamp(direction.Y, -1, 1))
+local yaw = math.atan2(-direction.X, -direction.Z)
+local yawDelta = (yaw - current.Y + math.pi) % (2 * math.pi) - math.pi
+set(Vector2.new(pitch, current.Y + yawDelta))
+end
 local function fn37()local I=workspace.CurrentCamera;local W= get ();local l=CFrame.fromOrientation(W.X,W.Y,0);W=I:WorldToViewportPoint(I.CFrame.Position+l.LookVector*1000);return Vector2.new(W.X,W.Y);end
 local index2 = {}
 index2.__index = index2
@@ -32913,7 +32947,13 @@ local function fn38(I)local W= stateByPlayer [I.Player];return W~=nil and W.IsEn
 local v134 = v128.new()
 local aimbot = data.Aimbot
 local fov = aimbot.Fov
-local v135 = v126.new(arg2, arg, aimbot.TargetConditions, aimbot.TargetHitboxes[v129.DefaultProfile.Class], function(origin, part) return not data.Aimbot.TargetConditions.Visible or arg3:Check(origin, part, part.Parent) end)
+
+local headOnlyHitboxesByClass = {
+Standard = { Air = { "HitboxHead" }, Ground = { "HitboxHead" } },
+Small = { Air = { "HitboxHeadSmall" }, Ground = { "HitboxHeadSmall" } },
+}
+local selectedHeadHitboxes = headOnlyHitboxesByClass[v129.DefaultProfile.Class] or headOnlyHitboxesByClass.Standard
+local v135 = v126.new(arg2, arg, aimbot.TargetConditions, selectedHeadHitboxes, function(origin, part) return not data.Aimbot.TargetConditions.Visible or arg3:Check(origin, part, part.Parent) end)
 local v136 = v127.new(v135, v116.buildMeasure(fov.Radius, aimbot.TargetConditions.WithinFov), v132)
 local followTarget = fov.Circle.FollowTarget
 local speed = followTarget.Speed
@@ -32960,7 +33000,7 @@ v134:Add(v122:ObserveEnabledKeybind({ "Aimbot" }, function(active)
 tbl18._active = active
 end))
 
-local v141 = v131(arg2, v134, "features.Aimbot", v135, function() return data.Aimbot.TargetHitboxes end)
+local v141 = v131(arg2, v134, "features.Aimbot", v135, function() return headOnlyHitboxesByClass end)
 local function fn39(selection) v136:SetHitboxSelectionMode(v116.buildHitboxSelectionMode(selection)) end
 v134:Connect(v120:GetPropertyChangedSignal({ "Aimbot", "HitboxPoint" }), function(point) tbl18._computeTargetPoint = v116.buildTargetPoint(point) end)
 v134:Connect(v120:GetPropertyChangedSignal({ "Aimbot", "Fov" }), function(f)
@@ -59903,7 +59943,7 @@ end
 return gu.c
 end
 end
-do -- gV
+do
 local function fn35()
 local v115 = tbl17.cn()
 local v116 = tbl17.cN()
@@ -59940,7 +59980,13 @@ local silentAim = v126.new("silent_aim")
 local silentAim2 = data.SilentAim
 local fov = silentAim2.Fov
 local targetConditions = silentAim2.TargetConditions
-local v134 = silentAim2.TargetHitboxes[v127.DefaultProfile.Class]
+
+
+local headOnlyHitboxesByClass = {
+Standard = { Air = { "HitboxHead" }, Ground = { "HitboxHead" } },
+Small = { Air = { "HitboxHeadSmall" }, Ground = { "HitboxHeadSmall" } },
+}
+local v134 = headOnlyHitboxesByClass[v127.DefaultProfile.Class] or headOnlyHitboxesByClass.Standard
 local manipulate = silentAim2.Manipulate
 local obj = setmetatable({}, { __mode = "k" })
 
@@ -59999,7 +60045,7 @@ arg4:SetHandler(function(arg6)
 tbl18:_HandleInput(arg6)
 end)
 
-local v138 = v129(arg2, silentAim, "features.SilentAim", v137, function() return data.SilentAim.TargetHitboxes end)
+local v138 = v129(arg2, silentAim, "features.SilentAim", v137, function() return headOnlyHitboxesByClass end)
 local function fn37(selection) tbl18._targetSelection:SetHitboxSelectionMode(v115.buildHitboxSelectionMode(selection)) end
 local function fn38(m)
 manipulate = m
@@ -60103,6 +60149,9 @@ arg._targetScreenPosition = nil
 end
 
 if not arg._targetAcquisition:Acquire(arg2, v134, arg4.ReactionTime, arg4.SwitchDelay) then
+-- Do not keep aiming at the previous target while the new target's switch delay is pending.
+arg._currentTarget = nil
+arg._currentHitbox = nil
 return
 end
 arg._currentTarget = v134
@@ -60118,33 +60167,32 @@ local currentTarget = arg._currentTarget
 if currentHitbox == nil or currentTarget == nil then
 return
 end
-
--- Revalidate the already-selected target and hitbox at the point of payload
--- mutation. Do not call SelectBest here: Random hitbox mode can legitimately
--- choose a different part on each call and would suppress otherwise valid shots.
-local provider = arg._targetSelection and arg._targetSelection._targetProvider or nil
-local validationOk, targetValid, hitboxValid = pcall(function()
-    if provider == nil then return false, false end
-    provider:PreScan()
-    return provider:TargetMeetsConditions(currentTarget), provider:HitboxMeetsConditions(currentHitbox, false)
-end)
-if not validationOk or targetValid ~= true or hitboxValid ~= true then
-    return
+local targetOk, targetValid = pcall(function()
+local character = currentTarget.Character
+local state = character and character.State
+local provider = arg._targetSelection and arg._targetSelection._targetProvider
+local registered = false
+if provider ~= nil then
+for _, candidate in pairs(provider:GetTargets()) do
+if candidate == currentTarget then
+registered = true
+break
 end
-local ownershipOk, hitboxBelongsToCurrentCharacter = pcall(function()
-    local character = currentTarget.Character
-    local state = character ~= nil and character.State or nil
-    local targetParts = type(state) == "table" and state.TargetPartsByName or nil
-    if type(targetParts) ~= "table" then return false end
-    for _, part in next, targetParts do
-        if part == currentHitbox then return true end
-    end
-    return false
-end)
-if not ownershipOk or hitboxBelongsToCurrentCharacter ~= true then
-    return
 end
-
+end
+return registered
+and character ~= nil
+and type(state) == "table"
+and state.Alive == true
+and currentHitbox:IsA("BasePart")
+and currentHitbox:IsDescendantOf(character)
+end)
+if not targetOk or not targetValid then
+arg._currentTarget = nil
+arg._currentHitbox = nil
+arg._targetAcquisition:Reset()
+return
+end
 local inner = arg._playerContext.Inner
 if inner == nil then
 return
@@ -60161,13 +60209,7 @@ end
 if v102(v102(v134, "Info"), "Type") ~= "Gun" then
 return
 end
-if typeof(currentHitbox) ~= "Instance" or not currentHitbox:IsA("BasePart") or not currentHitbox:IsDescendantOf(workspace) then
-return
-end
 local _v135, v136 = arg._computeTargetPoint(workspace.CurrentCamera, v133(), currentHitbox)
-if typeof(v136) ~= "Vector3" then
-return
-end
 local v137 = arg2.Args["\1"]
 if type(v137) ~= "table" then
 return
@@ -60179,22 +60221,7 @@ return
 end
 local position = v138.Position
 local v140 = v131(position, currentHitbox, v136)
-if v140 == nil or v140 == Vector3.zero then
-local surfaceOk, surfacePoint = pcall(function()
-return currentHitbox:GetClosestPointOnSurface(v136)
-end)
-if surfaceOk and typeof(surfacePoint) == "Vector3" and (surfacePoint - v136).Magnitude > 1e-4 then
-local localPointOk, localPoint = pcall(function()
-return currentHitbox.CFrame:PointToObjectSpace(surfacePoint)
-end)
-if localPointOk and typeof(localPoint) == "Vector3" and localPoint ~= Vector3.zero then
-v140 = localPoint
-end
-end
-end
--- Do not approximate MeshPart/Union geometry with its rectangular bounding box.
--- If the solver and GetClosestPointOnSurface both fail, leave the payload unchanged.
-if v140 == nil or v140 == Vector3.zero then
+if v140 == nil then
 return
 end
 local v141 = arg._visibleOriginByHitbox[currentHitbox]
