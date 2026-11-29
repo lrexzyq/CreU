@@ -276,7 +276,7 @@ pcall(function()
 end)
 local now = nil
 local u91 = false
-local v92 = nil
+local v92 = {}
 local value9 = nil
 
 local function v94()
@@ -662,15 +662,42 @@ function t1.value37(session, positionKey, move)
 	end
 	local promotionChar = string.sub(uci, 5, 5)
 	local promotion = promotionChar ~= "" and (value352[promotionChar] or 5) or 0
-	local committed = pcall(function()
-		board:commit(fromIndex, toIndex, promotion, false)
+	local committed, commitResult = pcall(function()
+		return board:commit(fromIndex, toIndex, promotion, false)
 	end)
-	return committed and value25(session) ~= positionKey
+	if not committed then
+		value22("move commit error  " .. tostring(commitResult))
+		return false
+	end
+	if commitResult == false then
+		value22("move commit rejected")
+		return false
+	end
+	return value25(session) ~= positionKey
 end
 
 value352 = t1.value35
 
 local value37 = t1.value37
+
+local function runVortexAnalysis(session, positionKey, primaryFen, primaryMoves, fallbackFen, fallbackMoves, thinkTime, depth)
+	local ok, result = pcall(t2.value14.analyse, primaryFen, primaryMoves, thinkTime, depth)
+	if ok and type(result) == "table" then
+		return true, result, false
+	end
+	local firstError = tostring(result)
+	if type(fallbackFen) == "string" and fallbackFen ~= "" and type(fallbackMoves) == "table" and value18() == session and value25(session) == positionKey and session.over ~= true then
+		local liveFen = value26(session)
+		if liveFen == fallbackFen then
+			local fallbackOk, fallbackResult = pcall(t2.value14.analyse, fallbackFen, fallbackMoves, thinkTime, depth)
+			if fallbackOk and type(fallbackResult) == "table" then
+				return true, fallbackResult, true
+			end
+			return false, firstError .. " | live FEN fallback: " .. tostring(fallbackResult), false
+		end
+	end
+	return false, firstError, false
+end
 
 function t1.value38(p34, p35)
 	local v193 = value26(p34)
@@ -701,18 +728,16 @@ function t1.value38(p34, p35)
 
 	local v200 = p35 and v194 and v194 or -v194
 	local startFen = p34.startFen
-	if type(startFen) ~= "string" then
-		value332.busy = false
-		value332.analysedKey = nil
-		value22("err  invalid start position")
-		return false
-	end
 	local v202 = table.clone(p34.ucis)
+	if type(startFen) ~= "string" or startFen == "" then
+		startFen = v193
+		v202 = {}
+	end
 
 	value22(("req  %s  %d ucis  %.2fs d%d"):format(p35 and "mine" or "opp", #v202, value60.ServerTime, value60.ServerDepth))
 	task.spawn(function()
 		local now2 = os.clock()
-		local ok2, result = pcall(t2.value14.analyse, startFen, v202, value60.ServerTime, value60.ServerDepth)
+		local ok2, result, usedLiveFen = runVortexAnalysis(p34, v199, startFen, v202, v193, {}, value60.ServerTime, value60.ServerDepth)
 		local v206 = os.clock() - now2
 
 		if value332.reqGen ~= reqGen then
@@ -728,6 +753,9 @@ function t1.value38(p34, p35)
 			value332.analysedKey = nil
 			value22("err  " .. tostring(result))
 			return
+		end
+		if usedLiveFen then
+			value22("analysis recovered using current board position")
 		end
 
 		if result.terminal ~= nil then
@@ -796,7 +824,7 @@ function t1.value38(p34, p35)
 		local depth2 = result.depth
 		local v224 = tonumber(depth2)
 
-		v221(("got  %s  %s  d%d  %.2fs").format("got  %s  %s  d%d  %.2fs", v218, v222, v224 or 0, v206))
+		v221(string.format("got  %s  %s  d%d  %.2fs", v218, v222, v224 or 0, v206))
 
 		local Alternates = value60.Alternates
 
@@ -905,11 +933,21 @@ value28 = t1.value28
 local value15 = t1.value15
 
 function t1.value41(session, positionKey)
-	if type(session) ~= "table" or type(session.startFen) ~= "string" or type(session.ucis) ~= "table" then
+	if type(session) ~= "table" or type(session.ucis) ~= "table" then
 		return false
 	end
 	if value18() ~= session or value25(session) ~= positionKey or session.over == true then
 		return false
+	end
+	local currentFen = value26(session)
+	if type(currentFen) ~= "string" or currentFen == "" then
+		return false
+	end
+	local analysisFen = session.startFen
+	local analysisMoves = table.clone(session.ucis)
+	if type(analysisFen) ~= "string" or analysisFen == "" then
+		analysisFen = currentFen
+		analysisMoves = {}
 	end
 
 	value382.preId = value382.preId + 1
@@ -927,12 +965,16 @@ function t1.value41(session, positionKey)
 			end
 
 			if not predictedMove then
-				local analyseOk, prediction = pcall(t2.value14.analyse, session.startFen, table.clone(session.ucis), value60.RageTime, value60.RageDepth)
+				local analyseOk, prediction, usedLiveFen = runVortexAnalysis(session, positionKey, analysisFen, analysisMoves, currentFen, {}, value60.RageTime, value60.RageDepth)
 				if requestId ~= value382.preId then
 					return
 				end
 				if not analyseOk or type(prediction) ~= "table" or prediction.terminal ~= nil or type(prediction.best) ~= "string" then
 					return
+				end
+				if usedLiveFen then
+					analysisFen = currentFen
+					analysisMoves = {}
 				end
 				predictedMove = prediction.best
 			end
@@ -941,15 +983,17 @@ function t1.value41(session, positionKey)
 				return
 			end
 
-			local replyMoves = table.clone(session.ucis)
-			replyMoves[#replyMoves + 1] = predictedMove
-			local replyKey = string.format("%s|%d|%s", tostring(session.token), #replyMoves, predictedMove)
+			local keyMoves = table.clone(session.ucis)
+			keyMoves[#keyMoves + 1] = predictedMove
+			local replyKey = string.format("%s|%d|%s", tostring(session.token), #keyMoves, predictedMove)
 			if value382.cache[replyKey] then
 				return
 			end
 
+			local replyMoves = table.clone(analysisMoves)
+			replyMoves[#replyMoves + 1] = predictedMove
 			value382.preReplyKey = replyKey
-			local replyOk, reply = pcall(t2.value14.analyse, session.startFen, replyMoves, value60.RageTime, value60.RageDepth)
+			local replyOk, reply = runVortexAnalysis(session, positionKey, analysisFen, replyMoves, currentFen, { predictedMove }, value60.RageTime, value60.RageDepth)
 			if t2.value11() or requestId ~= value382.preId then
 				return
 			end
@@ -986,8 +1030,13 @@ function t1.value40(session, positionKey)
 	value382.busyKey = positionKey
 	local startFen = session.startFen
 	local moves = table.clone(session.ucis)
+	local currentFen = value26(session)
+	if type(startFen) ~= "string" or startFen == "" then
+		startFen = currentFen
+		moves = {}
+	end
 	task.spawn(function()
-		local ok, result = pcall(t2.value14.analyse, startFen, moves, value60.RageTime, value60.RageDepth)
+		local ok, result, usedLiveFen = runVortexAnalysis(session, positionKey, startFen, moves, currentFen, {}, value60.RageTime, value60.RageDepth)
 		if t2.value11() or value382.reqId ~= requestId then
 			return
 		end
@@ -996,6 +1045,9 @@ function t1.value40(session, positionKey)
 		if not ok then
 			value22("rage err  " .. tostring(result))
 			return
+		end
+		if usedLiveFen then
+			value22("rage analysis recovered using current board position")
 		end
 		if type(result) ~= "table" then
 			value22("rage err  invalid engine response")
@@ -1251,8 +1303,6 @@ function t1.value72()
 	end
 
 	local myTurn = value24(session)
-	local kind = session.kind
-	local playableKind = kind == "bot" or kind == "online"
 	local shouldAnalyse = myTurn and (value60.Auto or value60.AutoPlay) or (not myTurn and value60.PredictOpponent)
 	local force = value332.force == true
 	local rageBusyForPosition = value382.busy and value382.busyKey == positionKey
@@ -1271,7 +1321,7 @@ function t1.value72()
 
 	local best = value332.best
 	local rageMovePending = value60.Ragebot and rageBusyForPosition
-	local canAutoPlay = myTurn and playableKind and not rageMovePending and best ~= nil and best.mine == true and best.key == positionKey and (value60.AutoPlay or value332.playAt ~= nil)
+	local canAutoPlay = myTurn and not rageMovePending and best ~= nil and best.mine == true and best.key == positionKey and (value60.AutoPlay or value332.playAt ~= nil)
 	if canAutoPlay then
 		if not value332.playAt then
 			local minimum = tonumber(value60.PlayMinDelay) or 0.6
@@ -1377,6 +1427,26 @@ local libraryOk, Library = pcall(loadCrefyModule, "Library.lua")
 if not libraryOk then
 	warn("[rochesshelper] Crefy UI failed to load: " .. tostring(Library))
 	return
+end
+
+local uiTextService = game:GetService("TextService")
+Library.GetTextBounds = function(_, text, font, size, width)
+	local scale = math.max(0.1, tonumber(Library.DPIScale) or 1)
+	local textValue = tostring(text or "")
+	local scaledSize = math.max(1, math.floor((tonumber(size) or 14) * scale))
+	local scaledWidth = math.max(1, math.floor((tonumber(width) or 320) * scale))
+	local measureOk, bounds = pcall(function()
+		return uiTextService:GetTextSize(textValue, scaledSize, Enum.Font.Code, Vector2.new(scaledWidth, 100000))
+	end)
+	if measureOk and bounds then
+		return math.ceil(bounds.X / scale), math.ceil(bounds.Y / scale)
+	end
+	local lineCount = 0
+	for line in (textValue .. "\n"):gmatch("(.-)\n") do
+		local estimatedWidth = #line * scaledSize * 0.58
+		lineCount = lineCount + math.max(1, math.ceil(estimatedWidth / scaledWidth))
+	end
+	return math.ceil(math.min(#textValue * scaledSize * 0.58, scaledWidth) / scale), math.ceil(math.max(1, lineCount) * scaledSize * 1.2 / scale)
 end
 
 local themeManagerOk, ThemeManager = pcall(loadCrefyModule, "addons/ThemeManager.lua")
@@ -1997,21 +2067,44 @@ end
 
 local value72 = t1.value72
 local lastLogicUpdate = 0
+local lastLoopErrors = {}
+local function reportLoopError(name, failure)
+	local currentTime = os.clock()
+	if currentTime - (lastLoopErrors[name] or 0) < 2 then
+		return
+	end
+	lastLoopErrors[name] = currentTime
+	local message = name .. " loop error  " .. tostring(failure)
+	value22(message)
+	warn("[rochesshelper] " .. message)
+end
 local function heartbeatStep(dt)
 	if t2.value11() or runtimeCleaned then
 		return
 	end
-	pcall(value43)
+	local rageOk, rageError = pcall(value43)
+	if not rageOk then
+		reportLoopError("rage", rageError)
+	end
 	local currentTime = os.clock()
 	if currentTime - lastLogicUpdate >= 0.2 then
 		lastLogicUpdate = currentTime
-		pcall(value72)
+		local logicOk, logicError = pcall(value72)
+		if not logicOk then
+			reportLoopError("logic", logicError)
+		end
 		if statusLabel then
-			pcall(updateUiStatus)
+			local uiOk, uiError = pcall(updateUiStatus)
+			if not uiOk then
+				reportLoopError("ui", uiError)
+			end
 		end
 	end
 	if u91 and currentTime - now > 0.45 then
-		pcall(v95)
+		local saveOk, saveError = pcall(v95)
+		if not saveOk then
+			reportLoopError("settings", saveError)
+		end
 	end
 end
 
