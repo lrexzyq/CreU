@@ -21294,6 +21294,7 @@ BindInvisible = false,
 },
 SwitchDelay = v86[186],
 ReactionTime = v86[186],
+Prediction = 0,
 Mode = { Type = "Linear", Speed = 0.1 },
 }
 
@@ -27297,7 +27298,7 @@ index2._SelectRandomHitbox = function(l,I,W,N,P,a)local e,c=l._targetProvider,l.
 index2.SelectBest = function(l,I)local W=l._targetProvider;W:PreScan();if W.CheckHitboxConditionsOnBestFirst then return l:_SelectWithBestFirstCheck(I);else return l:_SelectBest(I);end;end
 index2._SelectBest = function(l,I)local W,N,P,a=l._targetProvider,l._targetComparator,workspace.CurrentCamera, nil;local e,c=math.huge, nil;for E,E_69 in W:GetTargets()do if not W:TargetMeetsConditions(E_69)then continue;end;local W_70,p=l:_SelectTarget(P,E_69,false,I);if W_70==nil then continue;end;if a~=nil and not N(E_69,p,a,e)then continue;end;a,e,c=E_69,p,W_70;end;return a,c;end
 index2._SelectWithBestFirstCheck = function(l,I)local W,N,P=l._targetProvider,l._targetComparator,workspace.CurrentCamera;W:PreScan();local a=W:GetTargets();local e;local c,E=math.huge, nil;for p,p_71 in a,nil,nil do if not W:TargetMeetsConditions(p_71)then continue;end;local T,t=l:_SelectTarget(P,p_71,true,I);if T==nil then continue;end;if e~=nil and not N(p_71,t,e,c)then continue;end;e,c,E=p_71,t,T;end;if E==nil then return nil,nil;end;if W:HitboxMeetsConditions(E,true)then return e,E;end;local p,T=e,E;e,c,E=nil,math.huge,nil;for t,x in a,nil,nil do if x==p then continue;end;t,W=l:_SelectTarget(P,x,T,I);if t==nil then continue;end;if e~=nil and not N(x,W,e,c)then continue;end;e,c,E=x,W,t;end;return e,E;end
-index2.SelectTarget = function(l,I,W)local N=l._targetProvider;if not N:TargetMeetsConditions(I)then return nil;end;N:PreScan();return(l:_SelectTarget(workspace.CurrentCamera,I,false,W));end
+index2.SelectTarget = function(l,I,W)local N=l._targetProvider;N:PreScan();if not N:TargetMeetsConditions(I)then return nil;end;return(l:_SelectTarget(workspace.CurrentCamera,I,false,W));end
 return index2
 end
 
@@ -29993,19 +29994,31 @@ end
 end
 do
 local function fn35()
-return function(arg, arg2, arg3)
+return function(origin, part, targetPosition)
+if part == nil or not part:IsA("BasePart") then
+return nil
+end
+local ok, objectSpace = pcall(function()
 local raycastParams = RaycastParams.new()
 raycastParams.FilterType = Enum.RaycastFilterType.Include
-raycastParams.FilterDescendantsInstances = { arg2 }
-local hit = workspace:Raycast(arg, arg3 - arg, raycastParams)
-if hit == nil then
-return nil
+raycastParams.FilterDescendantsInstances = { part }
+local hit = workspace:Raycast(origin, targetPosition - origin, raycastParams)
+if hit ~= nil then
+return part.CFrame:PointToObjectSpace(hit.Position)
 end
-local v115 = arg2.CFrame:PointToObjectSpace(hit.Position)
-if v115 == Vector3.zero then
 return nil
+end)
+if ok and typeof(objectSpace) == "Vector3" then
+return objectSpace
 end
-return v115
+local fallbackOk, fallback = pcall(function()
+local closestPoint = part:GetClosestPointOnSurface(origin)
+return part.CFrame:PointToObjectSpace(closestPoint)
+end)
+if fallbackOk and typeof(fallback) == "Vector3" then
+return fallback
+end
+return nil
 end
 end
 
@@ -30965,6 +30978,46 @@ index2.new = function(arg)
 return setmetatable({ _fighterState = arg }, index2)
 end
 
+local function buildExpectedItemCounts(loadout)
+local expected = {}
+local total = 0
+
+if type(loadout) ~= "table" then
+return expected, total
+end
+
+for _, name in loadout do
+if type(name) == "string" and name ~= v86[96] then
+expected[name] = (expected[name] or 0) + 1
+total += 1
+end
+end
+
+return expected, total
+end
+
+local function hasExpectedItems(fighterState, expected, total)
+if total <= 0 then
+return false
+end
+
+local found = {}
+for _, item in fighterState:GetItems() do
+local name = v102(item, "Name")
+if name ~= nil and expected[name] ~= nil then
+found[name] = (found[name] or 0) + 1
+end
+end
+
+for name, count in expected do
+if (found[name] or 0) < count then
+return false
+end
+end
+
+return true
+end
+
 index2.PickLoadoutAsync = function(arg, arg2)
 local alive = arg._fighterState.Character.State.Alive
 if not v116(arg._fighterState.Inner, "CanPickWeapons") or not alive then
@@ -30984,28 +31037,47 @@ return v115.reject()
 end
 
 index2._ForcePickLoadoutAsync = function(arg, arg2)
-fireServer(pickWeaponsRemote, arg2)
-local v118 = nil
+local expected, expectedTotal = buildExpectedItemCounts(arg2)
+if expectedTotal <= 0 then
+return v115.reject()
+end
 
-return v115.new(function(arg3)
-v118 = v117(arg._fighterState.Inner.ItemAdded, function()
-arg3()
-end)
+local connection = nil
+return v115.new(function(resolve)
+local function checkComplete()
+if hasExpectedItems(arg._fighterState, expected, expectedTotal) then
+resolve()
+end
+end
+
+connection = arg._fighterState:OnItemAddedSignal(checkComplete)
+fireServer(pickWeaponsRemote, arg2)
+task.defer(checkComplete)
 end):timeout(1.5):finally(function()
-v118:Disconnect()
+if connection then
+connection:Disconnect()
+connection = nil
+end
 end)
 end
 
 index2._TrashRangeItemsAsync = function(arg)
-fireServer(shootingRangeTrashItemsEvent)
-local v118 = nil
+local connection = nil
+return v115.new(function(resolve)
+local function checkEmpty()
+if #arg._fighterState:GetItems() == 0 then
+resolve()
+end
+end
 
-return v115.new(function(arg2)
-v118 = v117(arg._fighterState.Inner.ItemRemoved, function()
-arg2()
-end)
+connection = arg._fighterState:OnItemRemovedSignal(checkEmpty)
+fireServer(shootingRangeTrashItemsEvent)
+task.defer(checkEmpty)
 end):timeout(1.5):finally(function()
-v118:Disconnect()
+if connection then
+connection:Disconnect()
+connection = nil
+end
 end)
 end
 
@@ -32676,10 +32748,91 @@ arg.CheckHitboxConditionsOnBestFirst = checkHitboxConditionsOnBestFirst
 end
 
 index2.GetTargets = function(l)return l._enemyByPlayer;end
-index2.PreScan = function(I)I._shooterPosition= v117 ().Position;end
-index2.TargetMeetsConditions = function(I,W)if not W.Character.State.Alive then return false;end;local N=I._conditions;if N.Vulnerable and(W:IsInvincible())then return false;end;local P=I._innerContext;if P~=nil then local a=P.ItemBehaviors:GetEquipped();if a~=nil and( v115 .isShielded(a,W,I._shooterPosition,N.NotDeflecting,N.NotShielded))then return false;end;end;return true;end
-index2.HitboxMeetsConditions = function(l,I,W)return l._hitboxMeetsConditions(l._shooterPosition,I,W);end
-index2.ResolveHitboxes = function(l,I)local W=I.Character.State;local I_79,N,P=W.TargetPartsByName,W.Humanoid:GetState()==Enum.HumanoidStateType.Freefall and l._hitboxes.Air or l._hitboxes.Ground,l._resolvedHitboxes;table.clear(P);for l in N,nil,nil do table.insert(P,I_79[l]);end;return P;end
+index2.PreScan = function(self)
+local ok, position = pcall(function()
+local shooterRoot = v117()
+if shooterRoot == nil then return nil end
+return shooterRoot.Position
+end)
+self._shooterPosition = ok and typeof(position) == "Vector3" and position or nil
+end
+index2.TargetMeetsConditions = function(self, target)
+    if target == nil then return false end
+    local okState, state = pcall(function()
+        local character = target.Character
+        return character ~= nil and character.State or nil
+    end)
+    if not okState or type(state) ~= "table" or state.Alive ~= true then
+        return false
+    end
+
+    local conditions = self._conditions
+    if type(conditions) ~= "table" then return false end
+    if conditions.Vulnerable then
+        local okInvincible, invincible = pcall(function() return target:IsInvincible() end)
+        if not okInvincible or invincible then return false end
+    end
+
+    local inner = self._innerContext
+    if inner ~= nil and inner.ItemBehaviors ~= nil then
+        local okEquipped, equipped = pcall(function()
+            return inner.ItemBehaviors:GetEquipped()
+        end)
+        if not okEquipped then return false end
+        if equipped ~= nil then
+            local okShielded, shielded = pcall(function()
+                return v115.isShielded(equipped, target, self._shooterPosition,
+                    conditions.NotDeflecting, conditions.NotShielded)
+            end)
+            if not okShielded or shielded then return false end
+        end
+    end
+    return true
+end
+
+index2.HitboxMeetsConditions = function(self, hitbox, bypass)
+    if type(self._hitboxMeetsConditions) ~= "function" then return false end
+    local ok, result = pcall(self._hitboxMeetsConditions, self._shooterPosition, hitbox, bypass)
+    return ok and result == true
+end
+
+index2.ResolveHitboxes = function(self, target)
+    local resolved = self._resolvedHitboxes
+    if type(resolved) ~= "table" then
+        resolved = {}
+        self._resolvedHitboxes = resolved
+    else
+        table.clear(resolved)
+    end
+
+    local okState, state = pcall(function()
+        local character = target and target.Character
+        return character ~= nil and character.State or nil
+    end)
+    if not okState or type(state) ~= "table" then return resolved end
+
+    local partsByName = state.TargetPartsByName
+    local humanoid = state.Humanoid
+    if type(partsByName) ~= "table" or humanoid == nil then return resolved end
+
+    local okGetState, humanoidState = pcall(function()
+        local getter = humanoid.GetState
+        if type(getter) ~= "function" then return nil end
+        return getter(humanoid)
+    end)
+    if not okGetState or humanoidState == nil then return resolved end
+
+    local hitboxSet = self._hitboxes
+    if type(hitboxSet) ~= "table" then return resolved end
+    local requested = humanoidState == Enum.HumanoidStateType.Freefall and hitboxSet.Air or hitboxSet.Ground
+    if type(requested) ~= "table" then return resolved end
+
+    for _, name in ipairs(requested) do
+        local part = partsByName[name]
+        if part ~= nil then table.insert(resolved, part) end
+    end
+    return resolved
+end
 return index2
 end
 
@@ -32792,7 +32945,7 @@ end
 return dg.c
 end
 end
-do -- dh
+do
 local function fn35()
 local v115 = tbl17.cf()
 local v116 = tbl17.cn()
@@ -32821,7 +32974,29 @@ local v133 = tbl17.dg()
 local data = v120.Data
 local get = v118.get
 local set = v118.set
-local function fn36(I,W)local N=workspace.CurrentCamera;local P=math.rad(N.FieldOfView)/N.ViewportSize.Y;N= get (); set (Vector2.new(N.X-W*P,N.Y-I*P));end
+local function fn36(I,W)
+local camera = workspace.CurrentCamera
+if camera == nil then return end
+local current = get()
+local currentLook = CFrame.fromOrientation(current.X, current.Y, 0).LookVector
+local aimOrigin3 = camera:WorldToViewportPoint(camera.CFrame.Position + currentLook * 1000)
+local targetX = aimOrigin3.X + I
+local targetY = aimOrigin3.Y + W
+local viewport = camera.ViewportSize
+if viewport.X <= 0 or viewport.Y <= 0 then return end
+local okRay, ray = pcall(function()
+return camera:ViewportPointToRay(targetX, targetY)
+end)
+if not okRay or ray == nil then return end
+local direction = ray.Direction
+local magnitude = direction.Magnitude
+if magnitude <= 1e-7 then return end
+direction = direction / magnitude
+local pitch = math.asin(math.clamp(direction.Y, -1, 1))
+local yaw = math.atan2(-direction.X, -direction.Z)
+local yawDelta = (yaw - current.Y + math.pi) % (2 * math.pi) - math.pi
+set(Vector2.new(pitch, current.Y + yawDelta))
+end
 local function fn37()local I=workspace.CurrentCamera;local W= get ();local l=CFrame.fromOrientation(W.X,W.Y,0);W=I:WorldToViewportPoint(I.CFrame.Position+l.LookVector*1000);return Vector2.new(W.X,W.Y);end
 local index2 = {}
 index2.__index = index2
@@ -32832,7 +33007,13 @@ local function fn38(I)local W= stateByPlayer [I.Player];return W~=nil and W.IsEn
 local v134 = v128.new()
 local aimbot = data.Aimbot
 local fov = aimbot.Fov
-local v135 = v126.new(arg2, arg, aimbot.TargetConditions, aimbot.TargetHitboxes[v129.DefaultProfile.Class], function(origin, part) return not data.Aimbot.TargetConditions.Visible or arg3:Check(origin, part, part.Parent) end)
+
+local headOnlyHitboxesByClass = {
+Standard = { Air = { "HitboxHead" }, Ground = { "HitboxHead" } },
+Small = { Air = { "HitboxHeadSmall" }, Ground = { "HitboxHeadSmall" } },
+}
+local selectedHeadHitboxes = headOnlyHitboxesByClass[v129.DefaultProfile.Class] or headOnlyHitboxesByClass.Standard
+local v135 = v126.new(arg2, arg, aimbot.TargetConditions, selectedHeadHitboxes, function(origin, part) return not data.Aimbot.TargetConditions.Visible or arg3:Check(origin, part, part.Parent) end)
 local v136 = v127.new(v135, v116.buildMeasure(fov.Radius, aimbot.TargetConditions.WithinFov), v132)
 local followTarget = fov.Circle.FollowTarget
 local speed = followTarget.Speed
@@ -32879,7 +33060,7 @@ v134:Add(v122:ObserveEnabledKeybind({ "Aimbot" }, function(active)
 tbl18._active = active
 end))
 
-local v141 = v131(arg2, v134, "features.Aimbot", v135, function() return data.Aimbot.TargetHitboxes end)
+local v141 = v131(arg2, v134, "features.Aimbot", v135, function() return headOnlyHitboxesByClass end)
 local function fn39(selection) v136:SetHitboxSelectionMode(v116.buildHitboxSelectionMode(selection)) end
 v134:Connect(v120:GetPropertyChangedSignal({ "Aimbot", "HitboxPoint" }), function(point) tbl18._computeTargetPoint = v116.buildTargetPoint(point) end)
 v134:Connect(v120:GetPropertyChangedSignal({ "Aimbot", "Fov" }), function(f)
@@ -32949,14 +33130,58 @@ arg:_Reset()
 return
 end
 arg._lastHitbox = v135
-local enabled = arg4.Fov.Circle.Visible and arg4.Fov.Circle.FollowTarget.Enabled
-local v136 = nil
-
-if enabled then
-v136 = arg._computeTargetPoint(workspace.CurrentCamera, v133(), v135)
+local camera = workspace.CurrentCamera
+if camera == nil then
+arg:_Reset()
+return
 end
 
-arg._targetScreenPosition = v136
+local aimOrigin = v133()
+local function computePredictedTargetPoint()
+local screenPoint, worldPoint = arg._computeTargetPoint(camera, aimOrigin, v135)
+if screenPoint == nil then return nil end
+
+local prediction = tonumber(arg4.Prediction) or 0
+if prediction ~= prediction or prediction == math.huge or prediction == -math.huge then
+prediction = 0
+end
+prediction = math.clamp(prediction, 0, 0.5)
+if prediction <= 0 or typeof(worldPoint) ~= "Vector3" then
+return screenPoint
+end
+
+local velocity = nil
+local velocityOk = pcall(function()
+local character = v135:FindFirstAncestorOfClass("Model") or v135.Parent
+local root = character and character:FindFirstChild("HumanoidRootPart")
+local velocityPart = root and root:IsA("BasePart") and root or v135
+velocity = velocityPart.AssemblyLinearVelocity
+end)
+
+if not velocityOk or typeof(velocity) ~= "Vector3" then
+return screenPoint
+end
+
+local speed = velocity.Magnitude
+if speed ~= speed or speed == math.huge or speed > 1000 then
+return screenPoint
+end
+
+local predictedWorldPoint = worldPoint + velocity * prediction
+local projectedPoint = camera:WorldToViewportPoint(predictedWorldPoint)
+if projectedPoint.Z <= 0 then
+return screenPoint
+end
+
+return Vector2.new(projectedPoint.X, projectedPoint.Y)
+end
+
+local enabled = arg4.Fov.Circle.Visible and arg4.Fov.Circle.FollowTarget.Enabled
+local targetPoint = nil
+if enabled then
+ targetPoint = computePredictedTargetPoint()
+end
+arg._targetScreenPosition = targetPoint
 if not arg._targetAcquisition:Acquire(arg2, v134, arg4.ReactionTime, arg4.SwitchDelay) then
 v117.release("Aimbot")
 return
@@ -32964,7 +33189,10 @@ end
 
 if not v117.isBlockedFor("Aimbot", 0) then
 v117.claim("Aimbot", v86[186])
-arg._aimApplier:Apply(v136 or arg._computeTargetPoint(workspace.CurrentCamera, v133(), v135), arg2, arg4.Mode, v86[34])
+targetPoint = targetPoint or computePredictedTargetPoint()
+if targetPoint ~= nil then
+arg._aimApplier:Apply(targetPoint, arg2, arg4.Mode, v86[34])
+end
 else
 v117.release("Aimbot")
 end
@@ -34329,24 +34557,81 @@ table.insert(arg._inputBindings, new)
 return new
 end
 
-index2._Dispatch = function(arg, arg2)
-for _, v120 in arg._inputBindings, nil, nil do
-if not v120.Enabled then
-continue
-else
-local handler = v120.Handler
+local function snapshotArgsForHandler(args)
+if type(args) ~= "table" then
+return { Root = args }
+end
 
+local snapshot = { Root = args, RootValues = {}, Children = {} }
+for key, value in next, args do
+snapshot.RootValues[key] = value
+if type(value) == "table" then
+local childValues = {}
+for childKey, childValue in next, value do
+childValues[childKey] = childValue
+end
+snapshot.Children[value] = childValues
+end
+end
+return snapshot
+end
+
+local function restoreArgsAfterHandler(context, snapshot)
+if snapshot == nil then
+return
+end
+
+local root = snapshot.Root
+if type(root) == "table" and snapshot.RootValues ~= nil then
+for key in next, root do
+root[key] = nil
+end
+for key, value in next, snapshot.RootValues do
+root[key] = value
+end
+for child, childValues in next, snapshot.Children do
+for key in next, child do
+child[key] = nil
+end
+for key, value in next, childValues do
+child[key] = value
+end
+end
+end
+context.Args = root
+end
+
+local lastHandlerErrorAt = -math.huge
+
+index2._Dispatch = function(arg, arg2)
+for _, binding in arg._inputBindings, nil, nil do
+if not binding.Enabled then
+continue
+end
+
+local handler = binding.Handler
 if handler == nil then
 continue
-else
-handler(arg2)
-if not arg2.Block then
-continue
-end
-end
 end
 
+local snapshotOk, argsSnapshot = pcall(snapshotArgsForHandler, arg2.Args)
+if not snapshotOk then
+argsSnapshot = { Root = arg2.Args }
+end
+local blockBefore = arg2.Block
+local handlerOk, handlerError = pcall(handler, arg2)
+
+if not handlerOk then
+pcall(restoreArgsAfterHandler, arg2, argsSnapshot)
+arg2.Block = blockBefore
+local now = os.clock()
+if now - lastHandlerErrorAt >= 5 then
+lastHandlerErrorAt = now
+warn("[Crefy Input] handler failed: " .. tostring(handlerError))
+end
+elseif arg2.Block then
 break
+end
 end
 end
 
@@ -34684,9 +34969,6 @@ local inner = arg._inner
 
 local function fn36()
 local v122 = v120(inner, arg3)
-if v122 == nil then
-return
-end
 task.spawn(arg4, v122)
 end
 
@@ -35036,9 +35318,26 @@ end
 end
 
 index2._OnDuel = function(arg, arg2, arg3, arg4)
-local flag19 = false
 local v117 = nil
 local v118 = nil
+local loadoutInFlight = false
+local loadoutApplied = false
+local loadoutRetryCount = 0
+local loadoutRetryQueued = false
+
+local function hasCurrentVoteOption(name)
+local options = arg4:VoteOptions()
+if type(options) ~= "table" then
+return false
+end
+
+for _, option in options, nil, nil do
+if v102(option, "Name") == name then
+return true
+end
+end
+return false
+end
 
 local function fn37()
 local v119 = arg4:VoteOptionsType()
@@ -35048,32 +35347,117 @@ v117 = v119
 v118 = nil
 end
 
-if v118 ~= nil and not arg4:IsOptionBanned(v118) then
+if v118 ~= nil
+and not arg4:IsOptionBanned(v118)
+and hasCurrentVoteOption(v118) then
 return
 end
 v118 = arg:_HandleVoteOpen(arg4)
 end
 
+local function onAutoVoteMapsChanged()
+if v118 ~= nil and v117 == "Maps" then
+local maps = v115.Data.AutoVote.Maps
+if type(maps) ~= "table" or maps[v118] ~= true then
+v118 = nil
+end
+end
+fn37()
+end
+
+local function onAutoVoteEnabledChanged()
+if v117 == "Maps" then
+v118 = nil
+end
+fn37()
+end
+
+local function onAutoBanEnabledChanged()
+if v117 == "Weapons" then
+v118 = nil
+end
+fn37()
+end
+
+local function onAutoBanChoicesChanged()
+if v117 == "Weapons" then
+v118 = nil
+fn37()
+end
+end
+
+local function tryAutoLoadout()
+if loadoutApplied or loadoutInFlight or loadoutRetryQueued then
+return
+end
+
+local autoLoadout = v115.Data.AutoLoadout
+if type(autoLoadout) ~= "table" or autoLoadout.Enabled ~= true then
+return
+end
+
+local fighterState = arg2.FighterState
+if fighterState == nil then
+return
+end
+
+local inner = v102(fighterState, "Inner")
+local character = v102(fighterState, "Character")
+local characterState = v102(character, "State")
+if inner == nil
+or not v102(inner, "CanPickWeapons")
+or not v102(characterState, "Alive") then
+return
+end
+
+local callOk, promise = pcall(arg._TryAutoLoadout, arg, arg2, arg4)
+if not callOk then
+if loadoutRetryCount < 1 then
+loadoutRetryCount += 1
+loadoutRetryQueued = true
+task.delay(0.15, function()
+loadoutRetryQueued = false
+tryAutoLoadout()
+end)
+end
+return
+end
+
+if promise == nil then
+return
+end
+
+loadoutInFlight = true
+promise:andThen(function()
+loadoutApplied = true
+end):catch(function()
+if loadoutRetryCount < 1 then
+loadoutRetryCount += 1
+loadoutRetryQueued = true
+task.delay(0.15, function()
+loadoutRetryQueued = false
+tryAutoLoadout()
+end)
+end
+end):finally(function()
+loadoutInFlight = false
+end)
+end
+
 arg4:ListenVoteOptionsType(arg3, fn37)
 arg4:ListenVoteBansRemaining(arg3, fn37)
 arg4:ListenVoteOptions(arg3, fn37)
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Enabled" }), fn37)
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "Enabled" }), fn37)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Enabled" }), onAutoVoteEnabledChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Maps" }), onAutoVoteMapsChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "Enabled" }), onAutoBanEnabledChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "FirstWeapons" }), onAutoBanChoicesChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "SecondWeapons" }), onAutoBanChoicesChanged)
 
-arg4:ListenPickWeaponsOpen(arg3, arg2.FighterState, function()
-if flag19 then
-return
+arg4:ListenPickWeaponsOpen(arg3, arg2.FighterState, tryAutoLoadout)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoLoadout", "Enabled" }), function(enabled)
+if enabled then
+tryAutoLoadout()
 end
-flag19 = v86[34]
-arg:_TryAutoLoadout(arg2, arg4)
-end)
-
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoLoadout", "Enabled" }), function(arg5)
-if not arg5 or flag19 then
-return
-end
-flag19 = true
-arg:_TryAutoLoadout(arg2, arg4)
 end)
 end
 
@@ -35163,10 +35547,7 @@ if not flag19 then
 return
 end
 
-arg2.LoadoutPicker:PickLoadoutAsync(n1):catch(function()
-end)
-
-return
+return arg2.LoadoutPicker:PickLoadoutAsync(n1)
 end
 
 local tbl18 = {}
@@ -35187,8 +35568,7 @@ if tbl18[1] == nil or tbl18[2] == nil or tbl18[3] == nil or tbl18[v86[26]] == ni
 return
 end
 
-arg2.LoadoutPicker:PickLoadoutAsync(tbl18):catch(function()
-end)
+return arg2.LoadoutPicker:PickLoadoutAsync(tbl18)
 end
 
 return index2
@@ -59751,7 +60131,7 @@ end
 do
 local function fn35()
 tbl17.c_()
-return function(l,I,W)local N=W.Parent;local P,a=l:Check(I,W,N);if P then return true,I;end;P=W.Position-I;local e=P.Magnitude;local c,E=P/e,W.Size.Magnitude/2;local P_111,p=math.min(9.9,e-E),false;if a~=nil and P_111>0 and a.Distance<P_111 then e=I+c*P_111;if l:Check(e,W,N)then return false,e;end;p=true;end;e=Vector3.yAxis;E=c:Cross(if math.abs(c:Dot(e))>0.99 then Vector3.xAxis else e).Unit;a,e=E:Cross(c).Unit,p and 6 or 7;for p_112=0,e-1,1 do P_111=math.tau*p_112/e;c=I+(E*math.cos(P_111)+a*math.sin(P_111))*9.9;if l:Check(c,W,N)then return false,c;end;end;return false,nil;end
+return function(l,I,W)local N=W.Parent;local P,a=l:Check(I,W,N);if P then return true,I;end;P=W.Position-I;local e=P.Magnitude;if e<=1e-5 then return false,nil;end;local c,E=P/e,W.Size.Magnitude/2;local P_111,p=math.min(9.9,e-E),false;if a~=nil and P_111>0 and a.Distance<P_111 then e=I+c*P_111;if l:Check(e,W,N)then return false,e;end;p=true;end;e=Vector3.yAxis;E=c:Cross(if math.abs(c:Dot(e))>0.99 then Vector3.xAxis else e).Unit;a,e=E:Cross(c).Unit,p and 6 or 7;for p_112=0,e-1,1 do P_111=math.tau*p_112/e;c=I+(E*math.cos(P_111)+a*math.sin(P_111))*9.9;if l:Check(c,W,N)then return false,c;end;end;return false,nil;end
 end
 
 tbl17.gU = function()
@@ -59765,7 +60145,7 @@ end
 return gu.c
 end
 end
-do -- gV
+do
 local function fn35()
 local v115 = tbl17.cn()
 local v116 = tbl17.cN()
@@ -59802,7 +60182,13 @@ local silentAim = v126.new("silent_aim")
 local silentAim2 = data.SilentAim
 local fov = silentAim2.Fov
 local targetConditions = silentAim2.TargetConditions
-local v134 = silentAim2.TargetHitboxes[v127.DefaultProfile.Class]
+
+
+local headOnlyHitboxesByClass = {
+Standard = { Air = { "HitboxHead" }, Ground = { "HitboxHead" } },
+Small = { Air = { "HitboxHeadSmall" }, Ground = { "HitboxHeadSmall" } },
+}
+local v134 = headOnlyHitboxesByClass[v127.DefaultProfile.Class] or headOnlyHitboxesByClass.Standard
 local manipulate = silentAim2.Manipulate
 local obj = setmetatable({}, { __mode = "k" })
 
@@ -59861,7 +60247,7 @@ arg4:SetHandler(function(arg6)
 tbl18:_HandleInput(arg6)
 end)
 
-local v138 = v129(arg2, silentAim, "features.SilentAim", v137, function() return data.SilentAim.TargetHitboxes end)
+local v138 = v129(arg2, silentAim, "features.SilentAim", v137, function() return headOnlyHitboxesByClass end)
 local function fn37(selection) tbl18._targetSelection:SetHitboxSelectionMode(v115.buildHitboxSelectionMode(selection)) end
 local function fn38(m)
 manipulate = m
@@ -59965,6 +60351,9 @@ arg._targetScreenPosition = nil
 end
 
 if not arg._targetAcquisition:Acquire(arg2, v134, arg4.ReactionTime, arg4.SwitchDelay) then
+-- Do not keep aiming at the previous target while the new target's switch delay is pending.
+arg._currentTarget = nil
+arg._currentHitbox = nil
 return
 end
 arg._currentTarget = v134
@@ -59976,7 +60365,34 @@ if arg2.Type ~= "StartShooting" then
 return
 end
 local currentHitbox = arg._currentHitbox
-if currentHitbox == nil then
+local currentTarget = arg._currentTarget
+if currentHitbox == nil or currentTarget == nil then
+return
+end
+local targetOk, targetValid = pcall(function()
+local character = currentTarget.Character
+local state = character and character.State
+local provider = arg._targetSelection and arg._targetSelection._targetProvider
+local registered = false
+if provider ~= nil then
+for _, candidate in pairs(provider:GetTargets()) do
+if candidate == currentTarget then
+registered = true
+break
+end
+end
+end
+return registered
+and character ~= nil
+and type(state) == "table"
+and state.Alive == true
+and currentHitbox:IsA("BasePart")
+and currentHitbox:IsDescendantOf(character)
+end)
+if not targetOk or not targetValid then
+arg._currentTarget = nil
+arg._currentHitbox = nil
+arg._targetAcquisition:Reset()
 return
 end
 local inner = arg._playerContext.Inner
@@ -65334,7 +65750,7 @@ return hq.c
 end
 end
 do
-local function fn35()local I,W= tbl17 .a6(), tbl17 .bG(); tbl17 .aE();local N,P,a,e= tbl17 .hQ(), tbl17 .aS().Constants, tbl17 .aS().ItemLibrary,{{Name="Primary",Class="Primary"},{Name="Secondary",Class="Secondary"},{Name="Melee",Class="Melee"},{Name="Utility",Class="Utility"}};local function l(c)local E={};for p,T in a.Items,nil,nil do if p=="MISSING_WEAPON"then continue;end;local a=E[T.Class];if a==nil then a=c and{"Unselected"}or{};E[T.Class]=a;end;table.insert(a,p);end;for a,a_133 in E,nil,nil do table.sort(a_133);end;return E;end;local a_134={"1","2","3"};local function c()return I({"Default"},N);end;local function I_135(N,E)return{"AutoLoadout","Loadouts",N,E};end;return function(N)local E,p=N:AddSection({Title="Setup",Side="left"}),N:AddSection({Title="Slot Editor",Side="right"});local N_136,T=E:AddToggle({Label="Enabled",Config={"AutoLoadout","Enabled"}}),E:AddToggle({Label="Use Map-Specific Loadouts",Config={"AutoLoadout","PerMap"}});local t,x=E:AddGroup({Source=T}):AddDropdown({Label="Map",Options=c()}),E:AddToggle({Label="Use Fallback Loadouts",Config={"AutoLoadout","MultipleLoadouts"}});local c,S,J,B,X=E:AddGroup({Source=x}):AddDropdown({Label="Loadout Priority (1 highest)",Options=a_134}),l(false),l(true),P.DEFAULT_WEAPONS,{};for l,P in e,nil,nil do X[l]=p:AddDropdown({Label=P.Name,Options=S[P.Class]});end;local function l()local P=t.Value;return T.Value and type(P)=="string"and P or"Default";end;local function P()local a=c.Value;return x.Value and type(a)=="string"and a or"1";end;local a=false;local function E_137()if a then return;end;local p={};for H,k in X,nil,nil do p[H]=k.Value;end;W:Set(I_135(l(),P()),p);end;local function p_138(H,k)local D,Q=S[e[H].Class],k and k[H];if Q and(table.find(D,Q))then return Q;end;if l()=="Default"and P()=="1"then return B[H];end;return"Unselected";end;local function B_139()a=true;local H=W:Get(I_135(l(),P()),true);for I,k in X,nil,nil do local D=e[I].Class;k:SetOptions(l()=="Default"and P()=="1"and S[D]or J[D]);k:Set(p_138(I,H),true);end;a=false;end;N_136:OnChanged(function()if next((W:Get({"AutoLoadout","Loadouts"},true)))then return;end;E_137();end);T:OnChanged(B_139);t:OnChanged(B_139);x:OnChanged(B_139);c:OnChanged(B_139);for l,l_140 in X,nil,nil do l_140:OnChanged(E_137);end;N_136:Connect(W:GetPropertyChangedSignal({"AutoLoadout","Loadouts"}),B_139);B_139();end;end
+local function fn35()local I,W= tbl17 .a6(), tbl17 .bG(); tbl17 .aE();local N,P,a,e= tbl17 .hQ(), tbl17 .aS().Constants, tbl17 .aS().ItemLibrary,{{Name="Primary",Class="Primary"},{Name="Secondary",Class="Secondary"},{Name="Melee",Class="Melee"},{Name="Utility",Class="Utility"}};local function l(c)local E={};for p,T in a.Items,nil,nil do if p=="MISSING_WEAPON"then continue;end;local a=E[T.Class];if a==nil then a=c and{"Unselected"}or{};E[T.Class]=a;end;table.insert(a,p);end;for a,a_133 in E,nil,nil do table.sort(a_133);end;return E;end;local a_134={"1","2","3"};local function c()return I({"Default"},N);end;local function I_135(N,E)return{"AutoLoadout","Loadouts",N,E};end;return function(N)local E,p=N:AddSection({Title="Setup",Side="left"}),N:AddSection({Title="Slot Editor",Side="right"});local N_136,T=E:AddToggle({Label="Enabled",Config={"AutoLoadout","Enabled"}}),E:AddToggle({Label="Use Map-Specific Loadouts",Config={"AutoLoadout","PerMap"}});local t,x=E:AddGroup({Source=T}):AddDropdown({Label="Map",Options=c()}),E:AddToggle({Label="Use Fallback Loadouts",Config={"AutoLoadout","MultipleLoadouts"}});local c,S,J,B,X=E:AddGroup({Source=x}):AddDropdown({Label="Loadout Priority (1 highest)",Options=a_134}),l(false),l(true),P.DEFAULT_WEAPONS,{};for l,P in e,nil,nil do X[l]=p:AddDropdown({Label=P.Name,Options=S[P.Class]});end;local function l()local P=t.Value;return T.Value and type(P)=="string"and P or"Default";end;local function P()local a=c.Value;return x.Value and type(a)=="string"and a or"1";end;local a=false;local function E_137()if a then return;end;local p={};for H,k in X,nil,nil do p[H]=k.Value;end;a=true;local ok,err=pcall(function()W:Set(I_135(l(),P()),p);end);a=false;if not ok then warn("[AutoLoadout] Failed to save slot selection: "..tostring(err));end;end;local function p_138(H,k)local D,Q=S[e[H].Class],k and k[H];if Q and(table.find(D,Q))then return Q;end;if l()=="Default"and P()=="1"then return B[H];end;return"Unselected";end;local function B_139()if a then return;end;a=true;local ok,err=pcall(function()local H=W:Get(I_135(l(),P()),true);for I,k in X,nil,nil do local D=e[I].Class;k:SetOptions(l()=="Default"and P()=="1"and S[D]or J[D]);k:Set(p_138(I,H),true);end;end);a=false;if not ok then warn("[AutoLoadout] Failed to refresh slot controls: "..tostring(err));end;end;N_136:OnChanged(function()if next((W:Get({"AutoLoadout","Loadouts"},true)))then return;end;E_137();end);T:OnChanged(B_139);t:OnChanged(B_139);x:OnChanged(B_139);c:OnChanged(B_139);for l,l_140 in X,nil,nil do l_140:OnChanged(E_137);end;N_136:Connect(W:GetPropertyChangedSignal({"AutoLoadout","Loadouts"}),B_139);B_139();end;end
 
 tbl17.hR = function()
 local hr = tbl17.cache.hR
@@ -65639,7 +66055,7 @@ return h6.c
 end
 end
 do
-local function fn35() tbl17 .aF(); tbl17 .aE();local I,W,N,P,a= tbl17 .dX(), tbl17 .h5(), tbl17 .h6(), tbl17 .h3(), tbl17 .a7();local function l(e,c)N(e,"Enable Aimbot",{"Always","Toggle","Hold"},{"Aimbot"},true);local N,E=c.Options,c.Labels;e:AddMultiDropdown({Label="Activation Rules",Options=P(N),Default=I(a(N)),Config={"Aimbot","ActivationConditions"},Labels=E});e:AddSlider({Label="Reaction Delay (s)",Min=0,Max=2,Step=0.01,Config={"Aimbot","ReactionTime"}});e:AddSlider({Label="Switch Delay (s)",Min=0,Max=2,Step=0.01,Config={"Aimbot","SwitchDelay"}});c={"Lock","Linear","Spring"};table.insert(c,3,"AI");E=e:AddDropdown({Label="Aim Mode",Options=c,Config={"Aimbot","Mode","Type"}});e:AddGroup({Source=E,Option="Linear"}):AddSlider({Label="Linear Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});e:AddGroup({Source=E,Option="AI"}):AddSlider({Label="AI Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});e:AddGroup({Source=E,Option="Spring"}):AddSlider({Label="Spring Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});end;local function I_144(N)local P=N:AddToggle({Label="Enable Target Lock",Config={"Aimbot","TargetLock","Enabled"}});local a=N:AddKeybind({Row=P.Row,Modes={"Tap"},Default={Key="None",Mode="Tap"},InKeybindList=true,ListLabel="Target Lock",ConfigMap={Key={"Aimbot","TargetLock","Bind"},ShowInList={"Aimbot","TargetLock","BindShowInList"},Invisible={"Aimbot","TargetLock","BindInvisible"}}});a:SetFeatureEnabled(P.Value==true);P:Connect(P.ValueChanged,function(e)a:SetFeatureEnabled(e==true);end);N:AddGroup({Source=P}):AddDropdown({Label="Lock Mode",Options={"ToggleLock","AutoLock","ManualOnly"},Labels={ToggleLock="Toggle Lock",AutoLock="Auto Lock",ManualOnly="Manual Only"},Config={"Aimbot","TargetLock","Mode"}});end;return function(N,P)local a,e=N:AddSection({Title="Activation",Side="left"}),N:AddSection({Title="Target Lock",Side="right"});if P.PinHint~=nil then a:AddLabel({Label=P.PinHint});end;l(a,P.ActivationConditions);I_144(e);return W(N,"Aimbot",P);end;end
+local function fn35() tbl17 .aF(); tbl17 .aE();local I,W,N,P,a= tbl17 .dX(), tbl17 .h5(), tbl17 .h6(), tbl17 .h3(), tbl17 .a7();local function l(e,c)N(e,"Enable Aimbot",{"Always","Toggle","Hold"},{"Aimbot"},true);local N,E=c.Options,c.Labels;e:AddMultiDropdown({Label="Activation Rules",Options=P(N),Default=I(a(N)),Config={"Aimbot","ActivationConditions"},Labels=E});e:AddSlider({Label="Reaction Delay (s)",Min=0,Max=2,Step=0.01,Config={"Aimbot","ReactionTime"}});e:AddSlider({Label="Switch Delay (s)",Min=0,Max=2,Step=0.01,Config={"Aimbot","SwitchDelay"}});e:AddSlider({Label="Prediction (s)",Min=0,Max=0.5,Step=0.01,Config={"Aimbot","Prediction"}});c={"Lock","Linear","Spring"};table.insert(c,3,"AI");E=e:AddDropdown({Label="Aim Mode",Options=c,Config={"Aimbot","Mode","Type"}});e:AddGroup({Source=E,Option="Linear"}):AddSlider({Label="Linear Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});e:AddGroup({Source=E,Option="AI"}):AddSlider({Label="AI Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});e:AddGroup({Source=E,Option="Spring"}):AddSlider({Label="Spring Speed",Min=0.01,Max=1,Step=0.01,Config={"Aimbot","Mode","Speed"}});end;local function I_144(N)local P=N:AddToggle({Label="Enable Target Lock",Config={"Aimbot","TargetLock","Enabled"}});local a=N:AddKeybind({Row=P.Row,Modes={"Tap"},Default={Key="None",Mode="Tap"},InKeybindList=true,ListLabel="Target Lock",ConfigMap={Key={"Aimbot","TargetLock","Bind"},ShowInList={"Aimbot","TargetLock","BindShowInList"},Invisible={"Aimbot","TargetLock","BindInvisible"}}});a:SetFeatureEnabled(P.Value==true);P:Connect(P.ValueChanged,function(e)a:SetFeatureEnabled(e==true);end);N:AddGroup({Source=P}):AddDropdown({Label="Lock Mode",Options={"ToggleLock","AutoLock","ManualOnly"},Labels={ToggleLock="Toggle Lock",AutoLock="Auto Lock",ManualOnly="Manual Only"},Config={"Aimbot","TargetLock","Mode"}});end;return function(N,P)local a,e=N:AddSection({Title="Activation",Side="left"}),N:AddSection({Title="Target Lock",Side="right"});if P.PinHint~=nil then a:AddLabel({Label=P.PinHint});end;l(a,P.ActivationConditions);I_144(e);return W(N,"Aimbot",P);end;end
 
 tbl17.h7 = function()
 local h7 = tbl17.cache.h7
@@ -65898,7 +66314,7 @@ return ii.c
 end
 end
 do
-local function fn35()local I,W,N,P= tbl17 .aU(), tbl17 .gR(), tbl17 .aW(), tbl17 .aY(); tbl17 .aE(); tbl17 .hN();local a,e,c,E,p,T,t,x,S= tbl17 .h0(), tbl17 .h7(), tbl17 .h8(), tbl17 .h9(), tbl17 .ia(), tbl17 .ib(), tbl17 .ic(), tbl17 .id(),{Combat="rbxassetid://99199363807265",CameraAim="rbxassetid://83752373575368",SilentAim="rbxassetid://109514269737059",FireAssist="rbxassetid://81854854241463",WeaponHandling="rbxassetid://128279962545721",HitFeedback="rbxassetid://140427675871522",Ragebot="rbxassetid://125012650497883"};return function(J,B)local X=B:AddTab({Label="Combat",Icon=S.Combat,Description="Aim assistance, fire control, weapon handling, feedback, and ragebot."});local H=X:AddTab({Label="Aimbot",Icon=S.CameraAim,Description="Camera-based aim assistance and target locking."});local k,D=H:Grid({Columns=2}),table.clone(I.BuildSpec);D.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,e(k,D));D,k=X:AddTab({Label="Silent Aim",Icon=S.SilentAim,Description="Redirect projectiles toward targets without moving the camera."}):Grid({Columns=2}),table.clone(N.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,E(D,k));k=X:AddTab({Label="Ragebot",Icon=S.Ragebot,Description="Aggressive targeting, weapon priority, and evasive movement."}):Grid({Columns=2});if W.IsArcadeServer then  tbl17 .ie()(k);else  tbl17 .ih()(k);end;D,k=X:AddTab({Label="Fire Assist",Icon=S.FireAssist,Description="Automatic firing and fast camera flicks."}):Grid({Columns=2}),table.clone(P.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,p(D,k)); tbl17 .ii()(D,function()H:Open();end);x((X:AddTab({Label="Weapon Handling",Icon=S.WeaponHandling,Description="Aim, firing, cooldown, melee, and grenade behavior."}):Grid({Columns=2})));D,k=X:AddTab({Label="Hit Feedback",Icon=S.HitFeedback,Description="Sound, visual, flash, and notification feedback."}):Grid({Columns=2}),c(B,J.SfxSoundStorage);t(J,D,k);T(J,D,k);end;end
+local function fn35()local I,W,N,P= tbl17 .aU(), tbl17 .gR(), tbl17 .aW(), tbl17 .aY(); tbl17 .aE(); tbl17 .hN();local a,e,c,E,p,T,t,x,S= tbl17 .h0(), tbl17 .h7(), tbl17 .h8(), tbl17 .h9(), tbl17 .ia(), tbl17 .ib(), tbl17 .ic(), tbl17 .id(),{Combat="rbxassetid://99199363807265",CameraAim="rbxassetid://83752373575368",SilentAim="rbxassetid://109514269737059",FireAssist="rbxassetid://81854854241463",WeaponHandling="rbxassetid://128279962545721",HitFeedback="rbxassetid://140427675871522",Ragebot="rbxassetid://125012650497883"};return function(J,B)local X=B:AddTab({Label="Combat",Icon=S.Combat,Description="Aim assistance, fire control, weapon handling, feedback, and ragebot."});local H=X:AddTab({Label="Aimbot",Icon=S.CameraAim,Description="Camera-based aim assistance and target locking."});local k,D=H:Grid({Columns=2}),table.clone(I.BuildSpec);D.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,e(k,D));D,k=X:AddTab({Label="Silent Aim",Icon=S.SilentAim,Description="Redirect projectiles toward targets without moving the camera."}):Grid({Columns=2}),table.clone(N.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,E(D,k));k=X:AddTab({Label="Ragebot",Icon=S.Ragebot,Description="Aggressive targeting, weapon priority, and evasive movement."}):Grid({Columns=2});tbl17 .ih()(k);D,k=X:AddTab({Label="Fire Assist",Icon=S.FireAssist,Description="Automatic firing and fast camera flicks."}):Grid({Columns=2}),table.clone(P.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,p(D,k)); tbl17 .ii()(D,function()H:Open();end);x((X:AddTab({Label="Weapon Handling",Icon=S.WeaponHandling,Description="Aim, firing, cooldown, melee, and grenade behavior."}):Grid({Columns=2})));D,k=X:AddTab({Label="Hit Feedback",Icon=S.HitFeedback,Description="Sound, visual, flash, and notification feedback."}):Grid({Columns=2}),c(B,J.SfxSoundStorage);t(J,D,k);T(J,D,k);end;end
 
 tbl17.ij = function()
 local ij = tbl17.cache.ij
@@ -80694,8 +81110,7 @@ end
 
 v239:SetPreCameraRender(function(arg2)
 cfSRU("CameraController.Update", v218, "Update")
-cfSRU("Aimbot.Update", v220, "Update", arg2)
-cfSRU("Ragebot.PreCameraRenderUpdate", v231, "PreCameraRenderUpdate")
+cfSRU("MovementPhysics.PreCameraRenderUpdate", v231, "PreCameraRenderUpdate")
 end)
 
 v239:SetPreRender(function(arg2)
@@ -80715,7 +81130,7 @@ end
 end)
 
 v239:SetPreSimulation(function(arg2)
-cfSRU("Ragebot.PreSimulationUpdate", v231, "PreSimulationUpdate", arg2)
+cfSRU("MovementPhysics.PreSimulationUpdate", v231, "PreSimulationUpdate", arg2)
 end)
 
 v239:SetHeartbeat(function(arg2)
@@ -80732,6 +81147,7 @@ cfSRU("AntiAim.Update", v228, "Update", arg2)
 cfSRU("SilentAim.Update", v219, "Update", arg2)
 cfSRU("EntityTracking.Update", v232, "Update")
 cfSRU("PlayerTracking.Update", v233, "Update")
+cfSRU("Aimbot.Update", v220, "Update", arg2)
 cfSRU("HackerDetector.Update", v198, "Update", arg2)
 cfSRU("Input.FlushViewAngles", v199, "FlushViewAngles")
 end)
