@@ -30978,6 +30978,46 @@ index2.new = function(arg)
 return setmetatable({ _fighterState = arg }, index2)
 end
 
+local function buildExpectedItemCounts(loadout)
+local expected = {}
+local total = 0
+
+if type(loadout) ~= "table" then
+return expected, total
+end
+
+for _, name in loadout do
+if type(name) == "string" and name ~= v86[96] then
+expected[name] = (expected[name] or 0) + 1
+total += 1
+end
+end
+
+return expected, total
+end
+
+local function hasExpectedItems(fighterState, expected, total)
+if total <= 0 then
+return false
+end
+
+local found = {}
+for _, item in fighterState:GetItems() do
+local name = v102(item, "Name")
+if name ~= nil and expected[name] ~= nil then
+found[name] = (found[name] or 0) + 1
+end
+end
+
+for name, count in expected do
+if (found[name] or 0) < count then
+return false
+end
+end
+
+return true
+end
+
 index2.PickLoadoutAsync = function(arg, arg2)
 local alive = arg._fighterState.Character.State.Alive
 if not v116(arg._fighterState.Inner, "CanPickWeapons") or not alive then
@@ -30997,28 +31037,47 @@ return v115.reject()
 end
 
 index2._ForcePickLoadoutAsync = function(arg, arg2)
-fireServer(pickWeaponsRemote, arg2)
-local v118 = nil
+local expected, expectedTotal = buildExpectedItemCounts(arg2)
+if expectedTotal <= 0 then
+return v115.reject()
+end
 
-return v115.new(function(arg3)
-v118 = v117(arg._fighterState.Inner.ItemAdded, function()
-arg3()
-end)
+local connection = nil
+return v115.new(function(resolve)
+local function checkComplete()
+if hasExpectedItems(arg._fighterState, expected, expectedTotal) then
+resolve()
+end
+end
+
+connection = arg._fighterState:OnItemAddedSignal(checkComplete)
+fireServer(pickWeaponsRemote, arg2)
+task.defer(checkComplete)
 end):timeout(1.5):finally(function()
-v118:Disconnect()
+if connection then
+connection:Disconnect()
+connection = nil
+end
 end)
 end
 
 index2._TrashRangeItemsAsync = function(arg)
-fireServer(shootingRangeTrashItemsEvent)
-local v118 = nil
+local connection = nil
+return v115.new(function(resolve)
+local function checkEmpty()
+if #arg._fighterState:GetItems() == 0 then
+resolve()
+end
+end
 
-return v115.new(function(arg2)
-v118 = v117(arg._fighterState.Inner.ItemRemoved, function()
-arg2()
-end)
+connection = arg._fighterState:OnItemRemovedSignal(checkEmpty)
+fireServer(shootingRangeTrashItemsEvent)
+task.defer(checkEmpty)
 end):timeout(1.5):finally(function()
-v118:Disconnect()
+if connection then
+connection:Disconnect()
+connection = nil
+end
 end)
 end
 
@@ -34910,9 +34969,6 @@ local inner = arg._inner
 
 local function fn36()
 local v122 = v120(inner, arg3)
-if v122 == nil then
-return
-end
 task.spawn(arg4, v122)
 end
 
@@ -35262,9 +35318,26 @@ end
 end
 
 index2._OnDuel = function(arg, arg2, arg3, arg4)
-local flag19 = false
 local v117 = nil
 local v118 = nil
+local loadoutInFlight = false
+local loadoutApplied = false
+local loadoutRetryCount = 0
+local loadoutRetryQueued = false
+
+local function hasCurrentVoteOption(name)
+local options = arg4:VoteOptions()
+if type(options) ~= "table" then
+return false
+end
+
+for _, option in options, nil, nil do
+if v102(option, "Name") == name then
+return true
+end
+end
+return false
+end
 
 local function fn37()
 local v119 = arg4:VoteOptionsType()
@@ -35274,32 +35347,117 @@ v117 = v119
 v118 = nil
 end
 
-if v118 ~= nil and not arg4:IsOptionBanned(v118) then
+if v118 ~= nil
+and not arg4:IsOptionBanned(v118)
+and hasCurrentVoteOption(v118) then
 return
 end
 v118 = arg:_HandleVoteOpen(arg4)
 end
 
+local function onAutoVoteMapsChanged()
+if v118 ~= nil and v117 == "Maps" then
+local maps = v115.Data.AutoVote.Maps
+if type(maps) ~= "table" or maps[v118] ~= true then
+v118 = nil
+end
+end
+fn37()
+end
+
+local function onAutoVoteEnabledChanged()
+if v117 == "Maps" then
+v118 = nil
+end
+fn37()
+end
+
+local function onAutoBanEnabledChanged()
+if v117 == "Weapons" then
+v118 = nil
+end
+fn37()
+end
+
+local function onAutoBanChoicesChanged()
+if v117 == "Weapons" then
+v118 = nil
+fn37()
+end
+end
+
+local function tryAutoLoadout()
+if loadoutApplied or loadoutInFlight or loadoutRetryQueued then
+return
+end
+
+local autoLoadout = v115.Data.AutoLoadout
+if type(autoLoadout) ~= "table" or autoLoadout.Enabled ~= true then
+return
+end
+
+local fighterState = arg2.FighterState
+if fighterState == nil then
+return
+end
+
+local inner = v102(fighterState, "Inner")
+local character = v102(fighterState, "Character")
+local characterState = v102(character, "State")
+if inner == nil
+or not v102(inner, "CanPickWeapons")
+or not v102(characterState, "Alive") then
+return
+end
+
+local callOk, promise = pcall(arg._TryAutoLoadout, arg, arg2, arg4)
+if not callOk then
+if loadoutRetryCount < 1 then
+loadoutRetryCount += 1
+loadoutRetryQueued = true
+task.delay(0.15, function()
+loadoutRetryQueued = false
+tryAutoLoadout()
+end)
+end
+return
+end
+
+if promise == nil then
+return
+end
+
+loadoutInFlight = true
+promise:andThen(function()
+loadoutApplied = true
+end):catch(function()
+if loadoutRetryCount < 1 then
+loadoutRetryCount += 1
+loadoutRetryQueued = true
+task.delay(0.15, function()
+loadoutRetryQueued = false
+tryAutoLoadout()
+end)
+end
+end):finally(function()
+loadoutInFlight = false
+end)
+end
+
 arg4:ListenVoteOptionsType(arg3, fn37)
 arg4:ListenVoteBansRemaining(arg3, fn37)
 arg4:ListenVoteOptions(arg3, fn37)
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Enabled" }), fn37)
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "Enabled" }), fn37)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Enabled" }), onAutoVoteEnabledChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoVote", "Maps" }), onAutoVoteMapsChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "Enabled" }), onAutoBanEnabledChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "FirstWeapons" }), onAutoBanChoicesChanged)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoBan", "SecondWeapons" }), onAutoBanChoicesChanged)
 
-arg4:ListenPickWeaponsOpen(arg3, arg2.FighterState, function()
-if flag19 then
-return
+arg4:ListenPickWeaponsOpen(arg3, arg2.FighterState, tryAutoLoadout)
+arg3:Connect(v115:GetPropertyChangedSignal({ "AutoLoadout", "Enabled" }), function(enabled)
+if enabled then
+tryAutoLoadout()
 end
-flag19 = v86[34]
-arg:_TryAutoLoadout(arg2, arg4)
-end)
-
-arg3:Connect(v115:GetPropertyChangedSignal({ "AutoLoadout", "Enabled" }), function(arg5)
-if not arg5 or flag19 then
-return
-end
-flag19 = true
-arg:_TryAutoLoadout(arg2, arg4)
 end)
 end
 
@@ -35389,10 +35547,7 @@ if not flag19 then
 return
 end
 
-arg2.LoadoutPicker:PickLoadoutAsync(n1):catch(function()
-end)
-
-return
+return arg2.LoadoutPicker:PickLoadoutAsync(n1)
 end
 
 local tbl18 = {}
@@ -35413,8 +35568,7 @@ if tbl18[1] == nil or tbl18[2] == nil or tbl18[3] == nil or tbl18[v86[26]] == ni
 return
 end
 
-arg2.LoadoutPicker:PickLoadoutAsync(tbl18):catch(function()
-end)
+return arg2.LoadoutPicker:PickLoadoutAsync(tbl18)
 end
 
 return index2
@@ -65596,7 +65750,7 @@ return hq.c
 end
 end
 do
-local function fn35()local I,W= tbl17 .a6(), tbl17 .bG(); tbl17 .aE();local N,P,a,e= tbl17 .hQ(), tbl17 .aS().Constants, tbl17 .aS().ItemLibrary,{{Name="Primary",Class="Primary"},{Name="Secondary",Class="Secondary"},{Name="Melee",Class="Melee"},{Name="Utility",Class="Utility"}};local function l(c)local E={};for p,T in a.Items,nil,nil do if p=="MISSING_WEAPON"then continue;end;local a=E[T.Class];if a==nil then a=c and{"Unselected"}or{};E[T.Class]=a;end;table.insert(a,p);end;for a,a_133 in E,nil,nil do table.sort(a_133);end;return E;end;local a_134={"1","2","3"};local function c()return I({"Default"},N);end;local function I_135(N,E)return{"AutoLoadout","Loadouts",N,E};end;return function(N)local E,p=N:AddSection({Title="Setup",Side="left"}),N:AddSection({Title="Slot Editor",Side="right"});local N_136,T=E:AddToggle({Label="Enabled",Config={"AutoLoadout","Enabled"}}),E:AddToggle({Label="Use Map-Specific Loadouts",Config={"AutoLoadout","PerMap"}});local t,x=E:AddGroup({Source=T}):AddDropdown({Label="Map",Options=c()}),E:AddToggle({Label="Use Fallback Loadouts",Config={"AutoLoadout","MultipleLoadouts"}});local c,S,J,B,X=E:AddGroup({Source=x}):AddDropdown({Label="Loadout Priority (1 highest)",Options=a_134}),l(false),l(true),P.DEFAULT_WEAPONS,{};for l,P in e,nil,nil do X[l]=p:AddDropdown({Label=P.Name,Options=S[P.Class]});end;local function l()local P=t.Value;return T.Value and type(P)=="string"and P or"Default";end;local function P()local a=c.Value;return x.Value and type(a)=="string"and a or"1";end;local a=false;local function E_137()if a then return;end;local p={};for H,k in X,nil,nil do p[H]=k.Value;end;W:Set(I_135(l(),P()),p);end;local function p_138(H,k)local D,Q=S[e[H].Class],k and k[H];if Q and(table.find(D,Q))then return Q;end;if l()=="Default"and P()=="1"then return B[H];end;return"Unselected";end;local function B_139()a=true;local H=W:Get(I_135(l(),P()),true);for I,k in X,nil,nil do local D=e[I].Class;k:SetOptions(l()=="Default"and P()=="1"and S[D]or J[D]);k:Set(p_138(I,H),true);end;a=false;end;N_136:OnChanged(function()if next((W:Get({"AutoLoadout","Loadouts"},true)))then return;end;E_137();end);T:OnChanged(B_139);t:OnChanged(B_139);x:OnChanged(B_139);c:OnChanged(B_139);for l,l_140 in X,nil,nil do l_140:OnChanged(E_137);end;N_136:Connect(W:GetPropertyChangedSignal({"AutoLoadout","Loadouts"}),B_139);B_139();end;end
+local function fn35()local I,W= tbl17 .a6(), tbl17 .bG(); tbl17 .aE();local N,P,a,e= tbl17 .hQ(), tbl17 .aS().Constants, tbl17 .aS().ItemLibrary,{{Name="Primary",Class="Primary"},{Name="Secondary",Class="Secondary"},{Name="Melee",Class="Melee"},{Name="Utility",Class="Utility"}};local function l(c)local E={};for p,T in a.Items,nil,nil do if p=="MISSING_WEAPON"then continue;end;local a=E[T.Class];if a==nil then a=c and{"Unselected"}or{};E[T.Class]=a;end;table.insert(a,p);end;for a,a_133 in E,nil,nil do table.sort(a_133);end;return E;end;local a_134={"1","2","3"};local function c()return I({"Default"},N);end;local function I_135(N,E)return{"AutoLoadout","Loadouts",N,E};end;return function(N)local E,p=N:AddSection({Title="Setup",Side="left"}),N:AddSection({Title="Slot Editor",Side="right"});local N_136,T=E:AddToggle({Label="Enabled",Config={"AutoLoadout","Enabled"}}),E:AddToggle({Label="Use Map-Specific Loadouts",Config={"AutoLoadout","PerMap"}});local t,x=E:AddGroup({Source=T}):AddDropdown({Label="Map",Options=c()}),E:AddToggle({Label="Use Fallback Loadouts",Config={"AutoLoadout","MultipleLoadouts"}});local c,S,J,B,X=E:AddGroup({Source=x}):AddDropdown({Label="Loadout Priority (1 highest)",Options=a_134}),l(false),l(true),P.DEFAULT_WEAPONS,{};for l,P in e,nil,nil do X[l]=p:AddDropdown({Label=P.Name,Options=S[P.Class]});end;local function l()local P=t.Value;return T.Value and type(P)=="string"and P or"Default";end;local function P()local a=c.Value;return x.Value and type(a)=="string"and a or"1";end;local a=false;local function E_137()if a then return;end;local p={};for H,k in X,nil,nil do p[H]=k.Value;end;a=true;local ok,err=pcall(function()W:Set(I_135(l(),P()),p);end);a=false;if not ok then warn("[AutoLoadout] Failed to save slot selection: "..tostring(err));end;end;local function p_138(H,k)local D,Q=S[e[H].Class],k and k[H];if Q and(table.find(D,Q))then return Q;end;if l()=="Default"and P()=="1"then return B[H];end;return"Unselected";end;local function B_139()if a then return;end;a=true;local ok,err=pcall(function()local H=W:Get(I_135(l(),P()),true);for I,k in X,nil,nil do local D=e[I].Class;k:SetOptions(l()=="Default"and P()=="1"and S[D]or J[D]);k:Set(p_138(I,H),true);end;end);a=false;if not ok then warn("[AutoLoadout] Failed to refresh slot controls: "..tostring(err));end;end;N_136:OnChanged(function()if next((W:Get({"AutoLoadout","Loadouts"},true)))then return;end;E_137();end);T:OnChanged(B_139);t:OnChanged(B_139);x:OnChanged(B_139);c:OnChanged(B_139);for l,l_140 in X,nil,nil do l_140:OnChanged(E_137);end;N_136:Connect(W:GetPropertyChangedSignal({"AutoLoadout","Loadouts"}),B_139);B_139();end;end
 
 tbl17.hR = function()
 local hr = tbl17.cache.hR
@@ -66160,7 +66314,7 @@ return ii.c
 end
 end
 do
-local function fn35()local I,W,N,P= tbl17 .aU(), tbl17 .gR(), tbl17 .aW(), tbl17 .aY(); tbl17 .aE(); tbl17 .hN();local a,e,c,E,p,T,t,x,S= tbl17 .h0(), tbl17 .h7(), tbl17 .h8(), tbl17 .h9(), tbl17 .ia(), tbl17 .ib(), tbl17 .ic(), tbl17 .id(),{Combat="rbxassetid://99199363807265",CameraAim="rbxassetid://83752373575368",SilentAim="rbxassetid://109514269737059",FireAssist="rbxassetid://81854854241463",WeaponHandling="rbxassetid://128279962545721",HitFeedback="rbxassetid://140427675871522",Ragebot="rbxassetid://125012650497883"};return function(J,B)local X=B:AddTab({Label="Combat",Icon=S.Combat,Description="Aim assistance, fire control, weapon handling, feedback, and ragebot."});local H=X:AddTab({Label="Aimbot",Icon=S.CameraAim,Description="Camera-based aim assistance and target locking."});local k,D=H:Grid({Columns=2}),table.clone(I.BuildSpec);D.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,e(k,D));D,k=X:AddTab({Label="Silent Aim",Icon=S.SilentAim,Description="Redirect projectiles toward targets without moving the camera."}):Grid({Columns=2}),table.clone(N.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,E(D,k));k=X:AddTab({Label="Ragebot",Icon=S.Ragebot,Description="Aggressive targeting, weapon priority, and evasive movement."}):Grid({Columns=2});if W.IsArcadeServer then  tbl17 .ie()(k);else  tbl17 .ih()(k);end;D,k=X:AddTab({Label="Fire Assist",Icon=S.FireAssist,Description="Automatic firing and fast camera flicks."}):Grid({Columns=2}),table.clone(P.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,p(D,k)); tbl17 .ii()(D,function()H:Open();end);x((X:AddTab({Label="Weapon Handling",Icon=S.WeaponHandling,Description="Aim, firing, cooldown, melee, and grenade behavior."}):Grid({Columns=2})));D,k=X:AddTab({Label="Hit Feedback",Icon=S.HitFeedback,Description="Sound, visual, flash, and notification feedback."}):Grid({Columns=2}),c(B,J.SfxSoundStorage);t(J,D,k);T(J,D,k);end;end
+local function fn35()local I,W,N,P= tbl17 .aU(), tbl17 .gR(), tbl17 .aW(), tbl17 .aY(); tbl17 .aE(); tbl17 .hN();local a,e,c,E,p,T,t,x,S= tbl17 .h0(), tbl17 .h7(), tbl17 .h8(), tbl17 .h9(), tbl17 .ia(), tbl17 .ib(), tbl17 .ic(), tbl17 .id(),{Combat="rbxassetid://99199363807265",CameraAim="rbxassetid://83752373575368",SilentAim="rbxassetid://109514269737059",FireAssist="rbxassetid://81854854241463",WeaponHandling="rbxassetid://128279962545721",HitFeedback="rbxassetid://140427675871522",Ragebot="rbxassetid://125012650497883"};return function(J,B)local X=B:AddTab({Label="Combat",Icon=S.Combat,Description="Aim assistance, fire control, weapon handling, feedback, and ragebot."});local H=X:AddTab({Label="Aimbot",Icon=S.CameraAim,Description="Camera-based aim assistance and target locking."});local k,D=H:Grid({Columns=2}),table.clone(I.BuildSpec);D.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,e(k,D));D,k=X:AddTab({Label="Silent Aim",Icon=S.SilentAim,Description="Redirect projectiles toward targets without moving the camera."}):Grid({Columns=2}),table.clone(N.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,E(D,k));k=X:AddTab({Label="Ragebot",Icon=S.Ragebot,Description="Aggressive targeting, weapon priority, and evasive movement."}):Grid({Columns=2});tbl17 .ih()(k);D,k=X:AddTab({Label="Fire Assist",Icon=S.FireAssist,Description="Automatic firing and fast camera flicks."}):Grid({Columns=2}),table.clone(P.BuildSpec);k.PinHint="Hold a weapon, then click the pin next to a setting to give that weapon its own value.";a(J.StoreProfiles,p(D,k)); tbl17 .ii()(D,function()H:Open();end);x((X:AddTab({Label="Weapon Handling",Icon=S.WeaponHandling,Description="Aim, firing, cooldown, melee, and grenade behavior."}):Grid({Columns=2})));D,k=X:AddTab({Label="Hit Feedback",Icon=S.HitFeedback,Description="Sound, visual, flash, and notification feedback."}):Grid({Columns=2}),c(B,J.SfxSoundStorage);t(J,D,k);T(J,D,k);end;end
 
 tbl17.ij = function()
 local ij = tbl17.cache.ij
@@ -80956,7 +81110,7 @@ end
 
 v239:SetPreCameraRender(function(arg2)
 cfSRU("CameraController.Update", v218, "Update")
-cfSRU("Ragebot.PreCameraRenderUpdate", v231, "PreCameraRenderUpdate")
+cfSRU("MovementPhysics.PreCameraRenderUpdate", v231, "PreCameraRenderUpdate")
 end)
 
 v239:SetPreRender(function(arg2)
@@ -80976,7 +81130,7 @@ end
 end)
 
 v239:SetPreSimulation(function(arg2)
-cfSRU("Ragebot.PreSimulationUpdate", v231, "PreSimulationUpdate", arg2)
+cfSRU("MovementPhysics.PreSimulationUpdate", v231, "PreSimulationUpdate", arg2)
 end)
 
 v239:SetHeartbeat(function(arg2)
