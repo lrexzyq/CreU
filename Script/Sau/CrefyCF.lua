@@ -22225,7 +22225,7 @@ return bh.c
 end
 end
 do
-local function fn35() tbl17 .a3();return{Movement={WalkSpeed={Enabled=false,Speed=2,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},JumpPower={Enabled=false,Speed=2,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=false,Invisible=false}},Flight={Enabled=false,Speed=100,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},Sliding={Enabled=false,Speed=10,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},Noclip={Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},AutoStrafe={Enabled=false,Speed=50,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},LongJump={Enabled=false,Keybind={State=false,Kind="Tap",Bind=nil,ShowInList=true,Invisible=false},Mode="Under Feet",Force=60,UpwardVelocity=20,Behind=8},MovementRecorder={Enabled=false,HideUI=false,HideNotifications=false,OpenDistance=3,RenderDistance=50,LookAlignSpeed=180,AlignSnapDistance=0.2,LookSmoothing=35,Record={Keybind={State=false,Kind="Toggle",Bind=nil,ShowInList=true,Invisible=false}},Replay={Keybind={State=false,Kind="Toggle",Bind=nil,ShowInList=true,Invisible=false}}}},Removables={NoFlashbang=false,NoBurnEffect=false,NoAdsVignette=false,NoScopeOverlay=false,NoScopeReticle=false,NoGunTracers=false,NoMuzzleFlash=false,NoHitmarker=false},ThirdPerson={Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false},ShowReplica=false,RayCheck=false,X=3,Y=2,Z=6},CameraFov={Enabled=false,Value=70},StretchedResolution={Enabled=false,X=13,Y=10},CustomCrosshair={Enabled=false,Style="Lines",Image={Name="",Size=32,Transparency=0},Length=12,Thickness=2,Gap=6,Outline={Enabled=false,Color=Color3.fromRGB(0,0,0),Thickness=1},Animation={Enabled=false,Kind="Shimmer",Speed=1,Shimmer={Color=Color3.fromRGB(40,40,40)},Perimeter={Color=ColorSequence.new(Color3.fromRGB(255,0,0),Color3.fromRGB(0,0,255))},PingPong={BackgroundColor=Color3.fromRGB(0,0,0),MainColor=Color3.fromRGB(255,255,255),Rotation=0}},Rotation={Enabled=false,Angle=0,Speed=90},Spread={Enabled=false,Range={Min=4,Max=16},Speed=3},Top={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Bottom={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Left={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Right={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Text={Enabled=false,Content="",Font="Inconsolata",Size=14,Offset=24,Color=ColorSequence.new(Color3.fromRGB(255,255,255)),Outline={Enabled=false,Color=Color3.fromRGB(0,0,0),Thickness=1},Animation={Enabled=false,Kind="Shimmer",Speed=1,Shimmer={Color=Color3.fromRGB(40,40,40)},Perimeter={Color=ColorSequence.new(Color3.fromRGB(255,0,0),Color3.fromRGB(0,0,255))},PingPong={BackgroundColor=Color3.fromRGB(0,0,0),MainColor=Color3.fromRGB(255,255,255),Rotation=0}}},FollowTarget={Enabled=false,Mode="Crosshair",Speed=20,Damper=1,SnapDistance=5}},AnimationPlayer={Enabled=false,Animation="Cat Girl Bounce",CustomId="",Speed=1,Start=0,End=100},DeviceSpoof={Enabled=false,SpoofType="VR"},PlayerSpoofer={LocalPlayer={Name={Enabled=false,Value="Nosniy"},DisplayName={Enabled=false,Value="Nosniy"},Avatar={Enabled=false,Value="20349956"},Ping={Enabled=false,Value="Low"},Keys={Enabled=false,Value=999},EventCurrency={Enabled=false,Value=9999},Winstreak={Enabled=false,Value=999},Level={Enabled=false,Value=999},CasualWins={Enabled=false,Value=99999},RankedWins={Enabled=false,Value=9999},CasualWinPercent={Enabled=false,Value=100},RankedWinPercent={Enabled=false,Value=100},RankedElo={Enabled=false,Value=3600},LeaderboardRank={Enabled=false,Value=1},FavoriteMap={Enabled=false,Value="Arena"},NametagStatus={Enabled=false,Value="Prime"},Influencer={Enabled=false,Value=true},RobloxEmployee={Enabled=false,Value=true},NosniyTeam={Enabled=false}},OtherPlayers={Name={Enabled=false,Value=""},DisplayName={Enabled=false,Value=""},Avatar={Enabled=false,Value=""},Winstreak={Enabled=false,Value=0},Level={Enabled=false,Value=0},CasualWins={Enabled=false,Value=0},RankedWins={Enabled=false,Value=0},CasualWinPercent={Enabled=false,Value=0},RankedWinPercent={Enabled=false,Value=0},RankedElo={Enabled=false,Value=0},LeaderboardRank={Enabled=false,Value=200},FavoriteMap={Enabled=false,Value=""},NametagStatus={Enabled=false,Value="Prime"},Influencer={Enabled=false},RobloxEmployee={Enabled=false},NosniyTeam={Enabled=false}}}};end
+local function fn35() tbl17 .a3();return{Movement={WalkSpeed={Enabled=false,Speed=2,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},JumpPower={Enabled=false,Speed=2,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=false,Invisible=false}},Flight={Enabled=false,Speed=100,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},Sliding={Enabled=false,Speed=10,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},AutoSlide={Enabled=false},Noclip={Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},AutoStrafe={Enabled=false,Speed=50,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false}},LongJump={Enabled=false,Keybind={State=false,Kind="Tap",Bind=nil,ShowInList=true,Invisible=false},Mode="Under Feet",Force=60,UpwardVelocity=20,Behind=8},MovementRecorder={Enabled=false,HideUI=false,HideNotifications=false,OpenDistance=3,RenderDistance=50,LookAlignSpeed=180,AlignSnapDistance=0.2,LookSmoothing=35,Record={Keybind={State=false,Kind="Toggle",Bind=nil,ShowInList=true,Invisible=false}},Replay={Keybind={State=false,Kind="Toggle",Bind=nil,ShowInList=true,Invisible=false}}}},Removables={NoFlashbang=false,NoBurnEffect=false,NoAdsVignette=false,NoScopeOverlay=false,NoScopeReticle=false,NoGunTracers=false,NoMuzzleFlash=false,NoHitmarker=false},ThirdPerson={Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false},ShowReplica=false,RayCheck=false,X=3,Y=2,Z=6},CameraFov={Enabled=false,Value=70},StretchedResolution={Enabled=false,X=13,Y=10},CustomCrosshair={Enabled=false,Style="Lines",Image={Name="",Size=32,Transparency=0},Length=12,Thickness=2,Gap=6,Outline={Enabled=false,Color=Color3.fromRGB(0,0,0),Thickness=1},Animation={Enabled=false,Kind="Shimmer",Speed=1,Shimmer={Color=Color3.fromRGB(40,40,40)},Perimeter={Color=ColorSequence.new(Color3.fromRGB(255,0,0),Color3.fromRGB(0,0,255))},PingPong={BackgroundColor=Color3.fromRGB(0,0,0),MainColor=Color3.fromRGB(255,255,255),Rotation=0}},Rotation={Enabled=false,Angle=0,Speed=90},Spread={Enabled=false,Range={Min=4,Max=16},Speed=3},Top={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Bottom={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Left={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Right={Enabled=true,Color=ColorSequence.new(Color3.fromRGB(255,255,255))},Text={Enabled=false,Content="",Font="Inconsolata",Size=14,Offset=24,Color=ColorSequence.new(Color3.fromRGB(255,255,255)),Outline={Enabled=false,Color=Color3.fromRGB(0,0,0),Thickness=1},Animation={Enabled=false,Kind="Shimmer",Speed=1,Shimmer={Color=Color3.fromRGB(40,40,40)},Perimeter={Color=ColorSequence.new(Color3.fromRGB(255,0,0),Color3.fromRGB(0,0,255))},PingPong={BackgroundColor=Color3.fromRGB(0,0,0),MainColor=Color3.fromRGB(255,255,255),Rotation=0}}},FollowTarget={Enabled=false,Mode="Crosshair",Speed=20,Damper=1,SnapDistance=5}},AnimationPlayer={Enabled=false,Animation="Cat Girl Bounce",CustomId="",Speed=1,Start=0,End=100},DeviceSpoof={Enabled=false,SpoofType="VR"},PlayerSpoofer={LocalPlayer={Name={Enabled=false,Value="Nosniy"},DisplayName={Enabled=false,Value="Nosniy"},Avatar={Enabled=false,Value="20349956"},Ping={Enabled=false,Value="Low"},Keys={Enabled=false,Value=999},EventCurrency={Enabled=false,Value=9999},Winstreak={Enabled=false,Value=999},Level={Enabled=false,Value=999},CasualWins={Enabled=false,Value=99999},RankedWins={Enabled=false,Value=9999},CasualWinPercent={Enabled=false,Value=100},RankedWinPercent={Enabled=false,Value=100},RankedElo={Enabled=false,Value=3600},LeaderboardRank={Enabled=false,Value=1},FavoriteMap={Enabled=false,Value="Arena"},NametagStatus={Enabled=false,Value="Prime"},Influencer={Enabled=false,Value=true},RobloxEmployee={Enabled=false,Value=true},NosniyTeam={Enabled=false}},OtherPlayers={Name={Enabled=false,Value=""},DisplayName={Enabled=false,Value=""},Avatar={Enabled=false,Value=""},Winstreak={Enabled=false,Value=0},Level={Enabled=false,Value=0},CasualWins={Enabled=false,Value=0},RankedWins={Enabled=false,Value=0},CasualWinPercent={Enabled=false,Value=0},RankedWinPercent={Enabled=false,Value=0},RankedElo={Enabled=false,Value=0},LeaderboardRank={Enabled=false,Value=200},FavoriteMap={Enabled=false,Value=""},NametagStatus={Enabled=false,Value="Prime"},Influencer={Enabled=false},RobloxEmployee={Enabled=false},NosniyTeam={Enabled=false}}}};end
 
 tbl17.bi = function()
 local bi = tbl17.cache.bi
@@ -29631,6 +29631,7 @@ do
 local function fn35()
 tbl17.cr()
 local mechanicsController = tbl17.aS().MechanicsController
+local RunService = game:GetService("RunService")
 local v115 = tbl17.cs()
 local v116 = tbl17.cG()
 local v117 = tbl17.k()
@@ -29668,6 +29669,27 @@ local state = arg._context.State
 if state.Alive then
 fn36(state)
 end
+
+-- Auto Slide runtime copied from the supplied Crefylua.lua implementation.
+arg._nextAutoSlideWarningAt = 0
+arg._trove:Connect(RunService.Heartbeat, function()
+    local now = os.clock()
+
+    local autoSlideOk, autoSlideError = pcall(function()
+        local config = tbl17.bG()
+        local data = config ~= nil and config.Data or nil
+        local movement = type(data) == "table" and data.Movement or nil
+        local autoSlide = type(movement) == "table" and movement.AutoSlide or nil
+        if type(autoSlide) == "table" and rawget(autoSlide, "Enabled") == true
+            and mechanicsController.IsSprinting then
+            mechanicsController:Slide()
+        end
+    end)
+    if not autoSlideOk and now >= (arg._nextAutoSlideWarningAt or 0) then
+        arg._nextAutoSlideWarningAt = now + 5
+        warn("[AutoSlide] " .. tostring(autoSlideError))
+    end
+end)
 end
 
 index2.SetServerCFrame = function(arg, arg2)
@@ -60351,9 +60373,6 @@ arg._targetScreenPosition = nil
 end
 
 if not arg._targetAcquisition:Acquire(arg2, v134, arg4.ReactionTime, arg4.SwitchDelay) then
--- Do not keep aiming at the previous target while the new target's switch delay is pending.
-arg._currentTarget = nil
-arg._currentHitbox = nil
 return
 end
 arg._currentTarget = v134
@@ -60365,34 +60384,7 @@ if arg2.Type ~= "StartShooting" then
 return
 end
 local currentHitbox = arg._currentHitbox
-local currentTarget = arg._currentTarget
-if currentHitbox == nil or currentTarget == nil then
-return
-end
-local targetOk, targetValid = pcall(function()
-local character = currentTarget.Character
-local state = character and character.State
-local provider = arg._targetSelection and arg._targetSelection._targetProvider
-local registered = false
-if provider ~= nil then
-for _, candidate in pairs(provider:GetTargets()) do
-if candidate == currentTarget then
-registered = true
-break
-end
-end
-end
-return registered
-and character ~= nil
-and type(state) == "table"
-and state.Alive == true
-and currentHitbox:IsA("BasePart")
-and currentHitbox:IsDescendantOf(character)
-end)
-if not targetOk or not targetValid then
-arg._currentTarget = nil
-arg._currentHitbox = nil
-arg._targetAcquisition:Reset()
+if currentHitbox == nil then
 return
 end
 local inner = arg._playerContext.Inner
@@ -78222,6 +78214,7 @@ elseif arg2.Kind == "QuickAttack" then
 fn41(arg, arg2.AttackType)
 elseif arg2.Kind == "Equip" then
 fn39(arg, arg2.Index)
+fn41(arg, type(arg2.ItemName) == "string" and arg2.ItemName or "")
 end
 end
 
@@ -78311,15 +78304,22 @@ return { Kind = "Look", CFrame = fn51(arg) }
 end
 
 if v116 == "ItemInput" then
-return { Kind = "ItemInput", InputType = fn49(arg) }
+local inputType = fn49(arg, 128)
+assert(inputType ~= "", "recording contains an empty ItemInput action")
+return { Kind = "ItemInput", InputType = inputType }
 end
 
 if v116 == "QuickAttack" then
-return { Kind = "QuickAttack", AttackType = fn49(arg) }
+local attackType = fn49(arg, 128)
+assert(attackType ~= "", "recording contains an empty QuickAttack action")
+return { Kind = "QuickAttack", AttackType = attackType }
 end
 
 if v116 == "Equip" then
-return { Kind = "Equip", Index = fn47(arg) }
+local index = fn47(arg)
+local itemName = formatVersion >= 3 and fn49(arg, 256) or nil
+if itemName == "" then itemName = nil end
+return { Kind = "Equip", Index = index, ItemName = itemName }
 end
 
 if v116 == "Jump" then
@@ -78332,8 +78332,103 @@ error("recording contains an unsupported action event", 2)
 end
 
 tbl18.encode = function(arg)
+local function finiteNumber(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+assert(type(arg) == "table" and type(arg.MapName) == "string" and arg.MapName ~= "" and #arg.MapName <= 256,
+    "recording map name is invalid")
+assert(typeof(arg.StartCFrame) == "CFrame" and typeof(arg.DisplayPosition) == "Vector3",
+    "recording start transform is invalid")
+for _, component in ipairs({ arg.StartCFrame:GetComponents() }) do
+    assert(finiteNumber(component) and math.abs(component) <= 1000000,
+        "recording start CFrame contains an invalid component")
+end
+assert(finiteNumber(arg.DisplayPosition.X) and finiteNumber(arg.DisplayPosition.Y)
+    and finiteNumber(arg.DisplayPosition.Z)
+    and math.abs(arg.DisplayPosition.X) <= 1000000
+    and math.abs(arg.DisplayPosition.Y) <= 1000000
+    and math.abs(arg.DisplayPosition.Z) <= 1000000,
+    "recording display position is invalid")
+assert(type(arg.LoadoutRequirementSet) == "table", "recording loadout requirements are invalid")
+assert(arg.StartEquippedName == nil or (type(arg.StartEquippedName) == "string"
+    and arg.StartEquippedName ~= "" and #arg.StartEquippedName <= 256
+    and arg.LoadoutRequirementSet[arg.StartEquippedName] == true),
+    "recording initial equipped item requirement is invalid")
+assert(arg.StartEquippedIndex == nil or (finiteNumber(arg.StartEquippedIndex)
+    and arg.StartEquippedIndex >= 0 and arg.StartEquippedIndex <= 4294967295
+    and arg.StartEquippedIndex % 1 == 0), "recording initial equipped index is invalid")
+assert(arg.StartEquipCooldown == nil or (finiteNumber(arg.StartEquipCooldown)
+    and arg.StartEquipCooldown >= 0 and arg.StartEquipCooldown <= 3600),
+    "recording initial equip cooldown is invalid")
+assert(type(arg.Keypoints) == "table" and #arg.Keypoints > 0 and #arg.Keypoints <= 50000,
+    "recording keypoint count is invalid")
+assert(type(arg.Positions) == "table" and #arg.Positions > 0 and #arg.Positions <= 100000,
+    "recording position count is invalid")
+
+local loadoutCount = 0
+for requirement, enabled in pairs(arg.LoadoutRequirementSet) do
+    loadoutCount += 1
+    assert(loadoutCount <= 128 and type(requirement) == "string" and requirement ~= ""
+        and #requirement <= 256 and enabled == true, "recording loadout requirement is invalid")
+end
+
+local previousOffset = -math.huge
+for _, keypoint in ipairs(arg.Keypoints) do
+    assert(type(keypoint) == "table" and finiteNumber(keypoint.Offset)
+        and keypoint.Offset >= 0 and keypoint.Offset <= 3600
+        and keypoint.Offset >= previousOffset and type(keypoint.Action) == "table",
+        "recording keypoint is invalid")
+    local action = keypoint.Action
+    if action.Kind == "Move" then
+        assert(typeof(action.Direction) == "Vector3"
+            and finiteNumber(action.Direction.X) and finiteNumber(action.Direction.Y)
+            and finiteNumber(action.Direction.Z)
+            and math.abs(action.Direction.X) <= 1000000
+            and math.abs(action.Direction.Y) <= 1000000
+            and math.abs(action.Direction.Z) <= 1000000, "recording Move action is invalid")
+    elseif action.Kind == "Look" then
+        assert(typeof(action.CFrame) == "CFrame", "recording Look action is invalid")
+        for _, component in ipairs({ action.CFrame:GetComponents() }) do
+            assert(finiteNumber(component) and math.abs(component) <= 1000000,
+                "recording Look action contains an invalid component")
+        end
+    elseif action.Kind == "Crouch" then
+        assert(type(action.Crouching) == "boolean", "recording Crouch action is invalid")
+    elseif action.Kind == "ItemInput" then
+        assert(type(action.InputType) == "string" and action.InputType ~= "" and #action.InputType <= 128,
+            "recording ItemInput action is invalid")
+    elseif action.Kind == "QuickAttack" then
+        assert(type(action.AttackType) == "string" and action.AttackType ~= "" and #action.AttackType <= 128,
+            "recording QuickAttack action is invalid")
+    elseif action.Kind == "Equip" then
+        assert(finiteNumber(action.Index) and action.Index >= 0
+            and action.Index <= 4294967295 and action.Index % 1 == 0,
+            "recording Equip action is invalid")
+        assert(action.ItemName == nil or (type(action.ItemName) == "string" and action.ItemName ~= ""
+            and #action.ItemName <= 256 and arg.LoadoutRequirementSet[action.ItemName] == true),
+            "recording Equip item name is invalid")
+    elseif action.Kind ~= "Jump" and action.Kind ~= "Slide" then
+        error("recording action kind is unsupported")
+    end
+    previousOffset = keypoint.Offset
+end
+
+previousOffset = -math.huge
+for _, sample in ipairs(arg.Positions) do
+    assert(type(sample) == "table" and finiteNumber(sample.Offset)
+        and sample.Offset >= 0 and sample.Offset <= 3600
+        and sample.Offset >= previousOffset and typeof(sample.Position) == "Vector3"
+        and finiteNumber(sample.Position.X) and finiteNumber(sample.Position.Y)
+        and finiteNumber(sample.Position.Z)
+        and math.abs(sample.Position.X) <= 1000000
+        and math.abs(sample.Position.Y) <= 1000000
+        and math.abs(sample.Position.Z) <= 1000000,
+        "recording position sample is invalid")
+    previousOffset = sample.Offset
+end
+
 local tbl21 = { Buf = buffer.create(1024), Len = 0 }
-fn37(tbl21, 2)
+fn37(tbl21, 3)
 fn41(tbl21, arg.MapName)
 fn43(tbl21, arg.StartCFrame)
 fn42(tbl21, arg.DisplayPosition)
@@ -78345,6 +78440,7 @@ fn39(tbl21, startEquippedIndex)
 else
 fn37(tbl21, 0)
 end
+fn41(tbl21, type(arg.StartEquippedName) == "string" and arg.StartEquippedName or "")
 
 local startEquipCooldown = arg.StartEquipCooldown
 
@@ -78383,6 +78479,7 @@ fn40(tbl21, v116.Offset)
 fn42(tbl21, v116.Position)
 end
 
+assert(tbl21.Len <= 8 * 1024 * 1024, "recording payload exceeds the 8 MiB save limit")
 local v116 = buffer.create(tbl21.Len)
 buffer.copy(v116, v86[186], tbl21.Buf, v86[186], tbl21.Len)
 return v115.encode(buffer.tostring(v116))
@@ -78395,7 +78492,7 @@ assert(type(decoded) == "string", "recording payload is invalid")
 assert(#decoded <= 8 * 1024 * 1024, "recording payload exceeds 8 MiB")
 local tbl21 = { Buf = buffer.fromstring(decoded), Off = 0 }
 local formatVersion = fn45(tbl21)
-assert(formatVersion == 1 or formatVersion == 2,
+assert(formatVersion == 1 or formatVersion == 2 or formatVersion == 3,
     string.format("unsupported recording format version %s", tostring(formatVersion)))
 local v117 = fn49(tbl21, 256)
 local v118 = fn51(tbl21)
@@ -78406,10 +78503,17 @@ if fn45(tbl21) == 1 then
 v120 = fn47(tbl21)
 end
 
+local startEquippedName = nil
+if formatVersion >= 3 then
+    startEquippedName = fn49(tbl21, 256)
+    if startEquippedName == "" then startEquippedName = nil end
+end
+
 local v121 = nil
 
 if fn45(tbl21) == 1 then
 v121 = fn48(tbl21)
+assert(v121 >= 0 and v121 <= 3600, "recording initial equip cooldown is invalid")
 end
 
 local tbl22 = {}
@@ -78424,6 +78528,8 @@ local requirement = fn49(tbl21, 256)
 assert(requirement ~= "", "recording contains an empty loadout requirement")
 tbl22[requirement] = v122
 end
+assert(startEquippedName == nil or tbl22[startEquippedName] == true,
+    "recording initial equipped item is missing from its loadout requirements")
 
 local v122 = fn47(tbl21)
 remaining = buffer.len(tbl21.Buf) - tbl21.Off
@@ -78432,7 +78538,16 @@ assert(v122 <= 50000 and v122 <= math.floor(remaining / 5),
 local v123 = table.create(v122)
 
 for i = 1, v122 do
-v123[i] = { Offset = fn48(tbl21), Action = fn52(tbl21, formatVersion) }
+local offset = fn48(tbl21)
+assert(offset >= 0 and offset <= 3600, "recording keypoint offset is invalid")
+v123[i] = { Offset = offset, Action = fn52(tbl21, formatVersion) }
+local action = v123[i].Action
+if action.Kind == "Equip" and action.ItemName ~= nil then
+    assert(tbl22[action.ItemName] == true, "recording Equip item is missing from its loadout requirements")
+end
+if i > 1 then
+    assert(v123[i].Offset >= v123[i - 1].Offset, "recording keypoint offsets are out of order")
+end
 end
 
 local v124 = fn47(tbl21)
@@ -78442,7 +78557,12 @@ assert(v124 <= 100000 and v124 <= math.floor(remaining / 16),
 local v125 = table.create(v124)
 
 for i = 1, v124 do
-v125[i] = { Offset = fn48(tbl21), Position = fn50(tbl21) }
+local offset = fn48(tbl21)
+assert(offset >= 0 and offset <= 3600, "recording position offset is invalid")
+v125[i] = { Offset = offset, Position = fn50(tbl21) }
+if i > 1 then
+    assert(v125[i].Offset >= v125[i - 1].Offset, "recording position offsets are out of order")
+end
 end
 
 assert(tbl21.Off == buffer.len(tbl21.Buf), "recording contains unexpected trailing data")
@@ -78452,6 +78572,7 @@ MapName = v117,
 StartCFrame = v118,
 DisplayPosition = v119,
 StartEquippedIndex = v120,
+StartEquippedName = startEquippedName,
 StartEquipCooldown = v121,
 LoadoutRequirementSet = tbl22,
 Keypoints = v123,
@@ -78511,13 +78632,19 @@ table.clear(recordingByName)
 table.clear(arg._recordingNamesByMap)
 
 for _, v120 in arg._store:List(), nil, nil do
-local v121 = arg._store:Load(v120)
+local loadOk, v121 = pcall(arg._store.Load, arg._store, v120)
 
-if v121.Ok then
+if loadOk and type(v121) == "table" and v121.Ok then
 local value = v121.Value
 value.Name = v120
 recordingByName[v120] = value
 table.insert(arg:_GetOrCreateNamesForMap(value.MapName), v120)
+else
+    local detail = loadOk and type(v121) == "table"
+        and (v121.Error and v121.Error.Detail or "unknown decode error")
+        or v121
+    warn(string.format("[MovementRecorder] Failed to load recording '%s': %s",
+        tostring(v120), tostring(detail)))
 end
 end
 
@@ -78536,9 +78663,13 @@ return tbl18
 end
 
 index2.Save = function(arg, name, arg2)
-local v120 = arg._store:Save(name, arg2)
-if not v120.Ok then
-return v117.err("RecordedMovements", "Save", v120.Error.Detail)
+local saveOk, v120 = pcall(arg._store.Save, arg._store, name, arg2)
+if not saveOk then
+    return v117.err("RecordedMovements", "Save", tostring(v120))
+end
+if type(v120) ~= "table" or not v120.Ok then
+    local detail = type(v120) == "table" and v120.Error and v120.Error.Detail or "unknown save error"
+    return v117.err("RecordedMovements", "Save", tostring(detail))
 end
 local v121 = arg._recordingByName[name]
 
@@ -78782,6 +78913,7 @@ displayWorldPosition = arg3.RootPart.Position
 end
 local equipped = arg5:GetEquipped()
 local index3 = equipped and equipped.Index
+local equippedName = equipped ~= nil and type(equipped.Name) == "string" and equipped.Name ~= "" and equipped.Name or nil
 local n = nil
 
 if equipped ~= nil then
@@ -78808,6 +78940,9 @@ _startItemUsed = false,
 _lastCrouching = false,
 _lastSliding = false,
 _lastPositionSampleTime = 0,
+_startTime = os.clock(),
+_finalized = false,
+_limitWarned = false,
 _recording = {
 MapName = arg,
 DisplayPosition = v119 * displayWorldPosition,
@@ -78815,6 +78950,7 @@ StartCFrame = v119 * arg3.RootPart.CFrame,
 Keypoints = { { Offset = 0, Action = { Kind = "Look", CFrame = fn38(v119, v120) } } },
 LoadoutRequirementSet = {},
 StartEquippedIndex = index3,
+StartEquippedName = equippedName,
 StartEquipCooldown = n,
 Positions = {},
 },
@@ -78823,6 +78959,15 @@ Positions = {},
 setmetatable(tbl18, index2)
 
 tbl18._quickAttackHook = v116.new(arg4, function(arg7)
+local equippedItem = tbl18._itemBehaviors:GetEquipped()
+if equippedItem ~= nil then
+    if type(equippedItem.Name) == "string" and equippedItem.Name ~= "" then
+        tbl18._recording.LoadoutRequirementSet[equippedItem.Name] = true
+    end
+    if equippedItem.Index == tbl18._startItemIndex then
+        tbl18._startItemUsed = v86[34]
+    end
+end
 tbl18:_Record({ Kind = "QuickAttack", AttackType = arg7 })
 end)
 
@@ -78858,7 +79003,13 @@ if now2 - arg._lastPositionSampleTime < 0.1 then
 return
 end
 arg._lastPositionSampleTime = now2
-table.insert(arg._recording.Positions, { Offset = arg:_GetOffset(), Position = arg._anchorInverse * arg._rootPart.Position })
+local positions = arg._recording.Positions
+local sample = { Offset = math.clamp(arg:_GetOffset(), 0, 3600), Position = arg._anchorInverse * arg._rootPart.Position }
+if #positions < 100000 then
+    table.insert(positions, sample)
+else
+    positions[#positions] = sample
+end
 end
 
 index2._SampleMoveVector = function(arg)
@@ -78895,17 +79046,11 @@ end
 end
 
 index2._DiscardUnusedStartItem = function(arg)
-if not (arg._startItemUsed or arg._recording.StartEquippedIndex == nil) then
-arg._recording.StartEquippedIndex = nil
-arg._recording.StartEquipCooldown = nil
-return
+if not arg._startItemUsed and arg._recording.StartEquippedIndex ~= nil then
+    arg._recording.StartEquippedIndex = nil
+    arg._recording.StartEquippedName = nil
+    arg._recording.StartEquipCooldown = nil
 end
-
-if true then
-return
-end
-
-
 end
 
 index2._SampleEquipped = function(arg)
@@ -78921,7 +79066,15 @@ arg._lastEquippedIndex = equipped
 arg:_DiscardUnusedStartItem()
 
 if equipped ~= nil then
-arg:_Record({ Kind = "Equip", Index = equipped })
+local equippedName = nil
+for _, item in arg._itemBehaviors:GetItems() do
+    if item.Index == equipped and type(item.Name) == "string" and item.Name ~= "" then
+        equippedName = item.Name
+        arg._recording.LoadoutRequirementSet[equippedName] = true
+        break
+    end
+end
+arg:_Record({ Kind = "Equip", Index = equipped, ItemName = equippedName })
 end
 end
 
@@ -78935,7 +79088,9 @@ end
 local v119 = arg._itemBehaviors:FindByObjectId(arg2.ObjectId)
 
 if v119 ~= nil then
-arg._recording.LoadoutRequirementSet[v119.Name] = true
+if type(v119.Name) == "string" and v119.Name ~= "" then
+    arg._recording.LoadoutRequirementSet[v119.Name] = true
+end
 
 if v119.Index == arg._startItemIndex then
 arg._startItemUsed = v86[34]
@@ -78968,11 +79123,45 @@ return now2 - startTime
 end
 
 index2._Record = function(arg, arg2)
-table.insert(arg._recording.Keypoints, { Offset = arg:_GetOffset(), Action = arg2 })
+local keypoints = arg._recording.Keypoints
+if #keypoints >= 49999 then
+    if not arg._limitWarned then
+        arg._limitWarned = true
+        warn("[MovementRecorder] Keypoint limit reached; additional actions are no longer recorded")
+    end
+    return false
+end
+table.insert(keypoints, { Offset = math.clamp(arg:_GetOffset(), 0, 3600), Action = arg2 })
+return true
 end
 
 index2.GetRecording = function(arg)
-arg:_DiscardUnusedStartItem()
+if not arg._finalized then
+    local updateOk, updateError = pcall(arg.Update, arg)
+    if not updateOk then
+        warn("[MovementRecorder] Final capture update failed: " .. tostring(updateError))
+    end
+    arg:_DiscardUnusedStartItem()
+    arg._finalized = true
+    local offset = math.clamp(arg:_GetOffset(), 0, 3600)
+    local keypoints = arg._recording.Keypoints
+    if #keypoints < 50000 then
+        table.insert(keypoints, { Offset = offset, Action = { Kind = "Move", Direction = Vector3.zero } })
+    end
+    local rootPart = arg._rootPart
+    if rootPart ~= nil and rootPart.Parent ~= nil then
+        local positions = arg._recording.Positions
+        local finalSample = {
+            Offset = offset,
+            Position = arg._anchorInverse * rootPart.Position,
+        }
+        if #positions < 100000 then
+            table.insert(positions, finalSample)
+        else
+            positions[#positions] = finalSample
+        end
+    end
+end
 return arg._recording
 end
 
@@ -79005,26 +79194,60 @@ local index2 = {}
 index2.__index = index2
 
 index2.new = function()
-local v116 = v102(v115(playerModule.GetControls, playerModule), "activeController")
-assert(v116 ~= nil, "no active controller to hook")
-local tbl18 = { _controller = v116, _moveVector = Vector3.zero }
+local tbl18 = {
+    _controller = nil,
+    _originalGetMoveVector = nil,
+    _moveVector = Vector3.zero,
+    _destroyed = false,
+}
 setmetatable(tbl18, index2)
-tbl18:_Initialize()
+assert(tbl18:Refresh(), "no active controller to hook")
 return tbl18
 end
 
-index2._Initialize = function(arg)
-v103(arg._controller, "GetMoveVector", function()
-return arg._moveVector
+index2._RestoreController = function(arg)
+local controller = arg._controller
+if controller ~= nil then
+    v103(controller, "GetMoveVector", arg._originalGetMoveVector)
+end
+arg._controller = nil
+arg._originalGetMoveVector = nil
+end
+
+index2.Refresh = function(arg)
+if arg._destroyed then
+    return false
+end
+local controls = v115(playerModule.GetControls, playerModule)
+local controller = controls ~= nil and v102(controls, "activeController") or nil
+if controller == arg._controller then
+    return controller ~= nil
+end
+arg:_RestoreController()
+if controller == nil then
+    return false
+end
+arg._controller = controller
+arg._originalGetMoveVector = v102(controller, "GetMoveVector")
+v103(controller, "GetMoveVector", function()
+    return arg._moveVector
 end)
+return true
 end
 
 index2.SetMoveVector = function(arg, moveVector)
+if typeof(moveVector) ~= "Vector3" then
+    moveVector = Vector3.zero
+end
 arg._moveVector = moveVector
+arg:Refresh()
 end
 
 index2.Destroy = function(arg)
-v103(arg._controller, "GetMoveVector", nil)
+if arg._destroyed then return end
+arg._destroyed = true
+arg._moveVector = Vector3.zero
+arg:_RestoreController()
 end
 
 return index2
@@ -79139,12 +79362,42 @@ return nil
 end
 
 index2.new = function(arg, arg2, arg3, arg4, arg5, arg6, arg7)
-v115.claim("MovementRecorder.Replay", v86[91])
 local recording = type(arg5) == "table" and arg5 or {}
 local startEquippedIndex = recording.StartEquippedIndex
+if type(recording.StartEquippedName) == "string" and recording.StartEquippedName ~= "" then
+    startEquippedIndex = nil
+    for _, item in arg3:GetItems() do
+        if item.Name == recording.StartEquippedName then
+            startEquippedIndex = item.Index
+            break
+        end
+    end
+    assert(startEquippedIndex ~= nil, "recording start item is no longer available")
+end
+
+local keypoints = recording.Keypoints or {}
+local positions = recording.Positions or {}
+local lastKeypoint = keypoints[#keypoints]
+local lastPosition = positions[#positions]
+local endOffset = math.max(
+    lastKeypoint and tonumber(lastKeypoint.Offset) or 0,
+    lastPosition and tonumber(lastPosition.Offset) or 0
+)
+
+local moveHook = v118.new()
+local claimed, claimError = pcall(v115.claim, "MovementRecorder.Replay", v86[91])
+if not claimed then
+    moveHook:Destroy()
+    error(claimError)
+end
 
 if startEquippedIndex ~= nil then
-task.spawn(v119, arg2.EquipItem, arg2, startEquippedIndex)
+    local spawnOk, spawnError = pcall(task.spawn, v119, arg2.EquipItem, arg2, startEquippedIndex)
+    if not spawnOk then
+        v115.release("MovementRecorder.Replay")
+        moveHook:Destroy()
+        error(spawnError)
+    end
 end
 
 return setmetatable({
@@ -79152,17 +79405,31 @@ _aliveState = arg,
 _clientFighter = arg2,
 _itemBehaviors = arg3,
 _startEquippedIndex = startEquippedIndex,
+_startEquipReadyAt = tick() + math.clamp(
+    tonumber(recording.StartEquipCooldown) == nil and 0 or tonumber(recording.StartEquipCooldown),
+    0,
+    3600
+),
+_startEquipWaitTimeout = math.clamp(
+    (tonumber(recording.StartEquipCooldown) or 0) + 1,
+    3,
+    10
+),
 _mapAnchor = arg4,
 _startCFrame = recording.StartCFrame,
-_keypoints = recording.Keypoints,
-_positions = recording.Positions,
+_keypoints = keypoints,
+_positions = positions,
+_endOffset = endOffset,
 _positionIndex = v86[63],
 _finishedCallback = arg7,
-_moveHook = v118.new(),
+_moveHook = moveHook,
 _isRoundActive = arg6,
-_startLookRotation = fn41(arg4, recording.Keypoints),
+_startLookRotation = fn41(arg4, keypoints),
 _lookRotation = nil,
-_state = { Kind = "Aligning", Elapsed = 0, StuckTime = 0, BestDistance = math.huge },
+_actionInFlight = false,
+_actionFailure = nil,
+_destroyed = false,
+_state = { Kind = "Aligning", Elapsed = 0, ItemWaitElapsed = 0 },
 _finished = false,
 }, index2)
 end
@@ -79171,26 +79438,28 @@ index2._StepAlign = function(arg, arg2, arg3)
 local startLookRotation = arg._startLookRotation
 local flag19 = true
 
-if startLookRotation ~= nil and not v115.isBlockedFor("MovementRecorder.Replay", 0) then
-local v120 = v116.get()
-if v120 == nil or typeof(v120) ~= "Vector2" then
-
-
-flag19 = false
+if startLookRotation ~= nil then
+if v115.isBlockedFor("MovementRecorder.Replay", 0) then
+    flag19 = false
 else
-local alignSpeed = tonumber(v117.Data.Movement.MovementRecorder.LookAlignSpeed) or 180
-if alignSpeed ~= alignSpeed or alignSpeed == math.huge then
-alignSpeed = 180
-end
-alignSpeed = math.clamp(alignSpeed, 0, 7200)
-local alignDt = math.max(0, tonumber(arg3) or 0)
-if alignDt ~= alignDt or alignDt == math.huge then alignDt = 0 end
-local n = math.rad(alignSpeed) * alignDt
-local v121
-v121, flag19 = fn38(v120, startLookRotation, fn40(alignDt), n)
-if v121 ~= nil then
-v116.set(v121)
-end
+    local v120 = v116.get()
+    if v120 == nil or typeof(v120) ~= "Vector2" then
+        flag19 = false
+    else
+        local alignSpeed = tonumber(v117.Data.Movement.MovementRecorder.LookAlignSpeed) or 180
+        if alignSpeed ~= alignSpeed or alignSpeed == math.huge then
+            alignSpeed = 180
+        end
+        alignSpeed = math.clamp(alignSpeed, 0, 7200)
+        local alignDt = math.max(0, tonumber(arg3) or 0)
+        if alignDt ~= alignDt or alignDt == math.huge then alignDt = 0 end
+        local n = math.rad(alignSpeed) * alignDt
+        local v121
+        v121, flag19 = fn38(v120, startLookRotation, fn40(alignDt), n)
+        if v121 ~= nil then
+            v116.set(v121)
+        end
+    end
 end
 end
 
@@ -79214,44 +79483,61 @@ end
 
 local n = (arg._mapAnchor * arg._startCFrame).Position - rootPart.Position
 local vector = Vector3.new(n.X, 0, n.Z)
-local magnitude = vector.Magnitude
+local planarMagnitude = vector.Magnitude
+local verticalMagnitude = math.abs(n.Y)
+local magnitude = math.sqrt(planarMagnitude * planarMagnitude + verticalMagnitude * verticalMagnitude)
 local snapDistance = tonumber(v117.Data.Movement.MovementRecorder.AlignSnapDistance) or 0.2
-if snapDistance ~= snapDistance then
-snapDistance = 0.2
+if snapDistance ~= snapDistance or snapDistance == math.huge then
+    snapDistance = 0.2
 end
-snapDistance = math.clamp(snapDistance, 0, 50)
+snapDistance = math.clamp(snapDistance, 0.1, 5)
 local flag20 = magnitude <= snapDistance
 
 if flag20 then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+else
+    local moveVector = planarMagnitude > 0.001 and fn36(vector.Unit) or nil
+    if typeof(moveVector) == "Vector3" then
+        arg._moveHook:SetMoveVector(moveVector)
+    else
+        arg._moveHook:SetMoveVector(Vector3.zero)
+    end
+end
+
+if arg2.Elapsed >= 10 and not (flag20 and flag19) then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+    arg._finished = true
+    if type(arg._finishedCallback) == "function" then
+        arg._finishedCallback("CouldNotAlign")
+    end
+    return false, true
+end
+
+if not (flag20 and flag19) then
+    return false
+end
 arg._moveHook:SetMoveVector(Vector3.zero)
-else
-local moveVector = fn36(vector.Unit)
-if typeof(moveVector) == "Vector3" then
-arg._moveHook:SetMoveVector(moveVector)
-else
-
-
-arg._moveHook:SetMoveVector(Vector3.zero)
+if arg:_IsStartItemReady() then
+    return true
 end
+arg2.ItemWaitElapsed = (arg2.ItemWaitElapsed or 0) + arg3
+if arg2.ItemWaitElapsed >= (arg._startEquipWaitTimeout or 3) then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+    arg._finished = true
+    if type(arg._finishedCallback) == "function" then
+        arg._finishedCallback("StartItemNotReady")
+    end
+    return false, true
 end
-
-if magnitude < arg2.BestDistance - v86[62] then
-arg2.BestDistance = magnitude
-arg2.StuckTime = v86[186]
-else
-arg2.StuckTime = arg2.StuckTime + arg3
-end
-
-if not (flag20 and flag19 or arg2.StuckTime >= v86[63]) then
 return false
-end
-arg._moveHook:SetMoveVector(Vector3.zero)
-return arg:_IsStartItemReady() or arg2.Elapsed >= 3
 end
 
 index2._IsStartItemReady = function(arg)
 if arg._startEquippedIndex == nil then
 return v86[34]
+end
+if tick() < (arg._startEquipReadyAt or 0) then
+    return v86[153]
 end
 local equipped = arg._itemBehaviors:GetEquipped()
 if equipped == nil or equipped.Index ~= arg._startEquippedIndex then
@@ -79261,7 +79547,30 @@ local v120 = v102(equipped.Inner, "_equip_cooldown")
 return type(v120) ~= "number" or tick() >= v120
 end
 
+local function runSyncAction(arg, callback, ...)
+    local ok, result = pcall(v119, callback, ...)
+    if not ok then
+        arg._actionFailure = tostring(result)
+    end
+end
+
+local function runAsyncAction(arg, callback, ...)
+    local packed = table.pack(...)
+    arg._actionInFlight = true
+    task.spawn(function()
+        local ok, result = pcall(v119, callback, table.unpack(packed, 1, packed.n))
+        if arg._destroyed then
+            return
+        end
+        if not ok then
+            arg._actionFailure = tostring(result)
+        end
+        arg._actionInFlight = false
+    end)
+end
+
 index2.Update = function(arg, arg2)
+arg._moveHook:Refresh()
 local state = arg._state
 local dt = tonumber(arg2) or 0
 if dt ~= dt or dt < 0 or dt == math.huge then
@@ -79291,6 +79600,13 @@ arg._finishedCallback("InvalidState")
 return
 end
 
+if arg._actionFailure ~= nil then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+    arg._finished = true
+    arg._finishedCallback("ActionFailed")
+    return
+end
+
 local aliveState = arg._aliveState
 local rootPart = aliveState ~= nil and aliveState.RootPart or nil
 if rootPart == nil or rootPart.Parent == nil or arg._mapAnchor == nil or arg._startCFrame == nil then
@@ -79300,17 +79616,22 @@ arg._finishedCallback("InvalidState")
 return
 end
 
-state2.Offset = state2.Offset + dt
-
-if arg:_HasDiverged(state2.Offset) then
-arg._finished = v86[34]
-arg._finishedCallback("Diverged")
-return
+if arg._actionInFlight then
+    return
 end
 
-local keypoints = arg._keypoints
+state2.Offset = state2.Offset + dt
 
-while state2.KeypointIndex <= #keypoints do
+local keypoints = arg._keypoints
+local processedActions = 0
+local maxActionsPerUpdate = 128
+
+while state2.KeypointIndex <= #keypoints
+    and processedActions < maxActionsPerUpdate
+    and arg._actionFailure == nil do
+if arg._actionInFlight then
+    break
+end
 local v120 = keypoints[state2.KeypointIndex]
 
 if not (state2.Offset < v120.Offset) then
@@ -79322,29 +79643,67 @@ elseif action.Kind == "Look" then
 local v121, v122 = (arg._mapAnchor * action.CFrame):ToOrientation()
 arg._lookRotation = Vector2.new(v121, v122)
 elseif action.Kind == "Equip" then
-task.spawn(v119, arg._clientFighter.EquipItem, arg._clientFighter, action.Index)
+local equipIndex = action.Index
+if type(action.ItemName) == "string" and action.ItemName ~= "" then
+    equipIndex = nil
+    for _, item in arg._itemBehaviors:GetItems() do
+        if item.Name == action.ItemName then
+            equipIndex = item.Index
+            break
+        end
+    end
+end
+if equipIndex == nil then
+    arg._actionFailure = "missing equipped item"
+else
+    runAsyncAction(arg, arg._clientFighter.EquipItem, arg._clientFighter, equipIndex)
+end
 elseif action.Kind == "ItemInput" then
-task.spawn(v119, arg._clientFighter.Input, arg._clientFighter, action.InputType)
+runAsyncAction(arg, arg._clientFighter.Input, arg._clientFighter, action.InputType)
 elseif action.Kind == "QuickAttack" then
-task.spawn(v119, arg._clientFighter.QuickAttack, arg._clientFighter, action.AttackType)
+runAsyncAction(arg, arg._clientFighter.QuickAttack, arg._clientFighter, action.AttackType)
 elseif action.Kind == "Jump" then
 if v102(mechanicsController, "IsSliding") == true then
-v119(mechanicsController.HighJump, mechanicsController)
+runSyncAction(arg, mechanicsController.HighJump, mechanicsController)
 else
-v119(mechanicsController.DoubleJumpRequest, mechanicsController)
-v119(mechanicsController.JumpRequest, mechanicsController)
+runSyncAction(arg, mechanicsController.DoubleJumpRequest, mechanicsController)
+if arg._actionFailure == nil then
+    runSyncAction(arg, mechanicsController.JumpRequest, mechanicsController)
+end
 end
 elseif action.Kind == "Crouch" then
-v119(mechanicsController.SetCrouching, mechanicsController, action.Crouching)
+runSyncAction(arg, mechanicsController.SetCrouching, mechanicsController, action.Crouching)
 elseif action.Kind == "Slide" then
-task.spawn(v119, mechanicsController.Slide, mechanicsController)
+runAsyncAction(arg, mechanicsController.Slide, mechanicsController)
 end
 
 state2.KeypointIndex = state2.KeypointIndex + 1
+processedActions += 1
+if arg._actionInFlight then
+    break
+end
 continue
 end
 
 break
+end
+
+if arg._actionInFlight then
+    return
+end
+if arg._actionFailure ~= nil then
+    return
+end
+local pendingKeypoint = keypoints[state2.KeypointIndex]
+if pendingKeypoint ~= nil and pendingKeypoint.Offset <= state2.Offset then
+    state2.Offset = pendingKeypoint.Offset
+    return
+end
+if arg:_HasDiverged(state2.Offset) then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+    arg._finished = true
+    arg._finishedCallback("Diverged")
+    return
 end
 
 if arg._lookRotation ~= nil then
@@ -79361,9 +79720,14 @@ end
 end
 end
 
-if not arg._finished and state2.KeypointIndex > #keypoints then
-arg._finished = true
-arg._finishedCallback("Completed")
+if not arg._finished
+    and state2.KeypointIndex > #keypoints
+    and state2.Offset >= (arg._endOffset or 0)
+    and not arg._actionInFlight
+    and arg._actionFailure == nil then
+    arg._moveHook:SetMoveVector(Vector3.zero)
+    arg._finished = true
+    arg._finishedCallback("Completed")
 end
 end
 
@@ -79406,6 +79770,9 @@ return (arg._mapAnchor:PointToWorldSpace(position) - rootPart.Position).Magnitud
 end
 
 index2.Destroy = function(arg)
+if arg._destroyed then return end
+arg._destroyed = true
+arg._moveHook:SetMoveVector(Vector3.zero)
 v115.release("MovementRecorder.Replay")
 arg._moveHook:Destroy()
 v119(mechanicsController.SetCrouching, mechanicsController, false)
@@ -79878,7 +80245,14 @@ vector += v120.StartCFrame.Position
 arg._routesByRecording[v120] = v117.new(mapAnchor, v120)
 end
 
-table.insert(arg._markers, v116.new(mapAnchor:PointToWorldSpace(vector / #v119), v119))
+local marker = v116.new(mapAnchor:PointToWorldSpace(vector / #v119), v119)
+marker.RoutePositions = {}
+for _, recording in v119, nil, nil do
+    if typeof(recording.StartCFrame) == "CFrame" then
+        table.insert(marker.RoutePositions, mapAnchor:PointToWorldSpace(recording.StartCFrame.Position))
+    end
+end
+table.insert(arg._markers, marker)
 end
 
 arg:_RefreshFulfillability()
@@ -80000,20 +80374,29 @@ end
 end
 
 index2._GetMarkerInProximity = function(arg, arg2)
-local openDistance = v115.Data.Movement.MovementRecorder.OpenDistance
+if typeof(arg._mapAnchor) ~= "CFrame" or typeof(arg2) ~= "Vector3" then
+    return nil
+end
+local openDistance = tonumber(v115.Data.Movement.MovementRecorder.OpenDistance) or 3
 local huge = math.huge
-local v119 = nil
+local selectedMarker = nil
 
-for _, v120 in arg._markers, nil, nil do
-local magnitude = (v120.Position - arg2).Magnitude
+for _, marker in arg._markers, nil, nil do
+    local groupDistance = math.huge
+    for _, worldPosition in marker.RoutePositions or {}, nil, nil do
+        local distance = (worldPosition - arg2).Magnitude
+        if distance < groupDistance then
+            groupDistance = distance
+        end
+    end
 
-if magnitude < openDistance and magnitude < huge then
-huge = magnitude
-v119 = v120
+    if groupDistance < openDistance and groupDistance < huge then
+        huge = groupDistance
+        selectedMarker = marker
+    end
 end
-end
 
-return v119
+return selectedMarker
 end
 
 index2._ComputeSelectedRoute = function(arg, arg2)
@@ -80229,14 +80612,17 @@ local Status = v116.encode("Status")
 
 arg._replicateBinding:SetHandler(function(arg3)
 if arg3.Args[1] ~= Status then
-return
+    return
 end
-local roundActive = arg3.Args[v86[56]] == "RoundStarted"
+local roundStatus = arg3.Args[v86[56]]
+local roundActive = roundStatus == "RoundStarted"
 local roundActive2 = arg._roundActive
 arg._roundActive = roundActive
 
 if roundActive and not roundActive2 then
-arg:_OnRoundActivated()
+    arg:_OnRoundActivated()
+elseif roundActive2 and not roundActive then
+    arg:_Reset(true)
 end
 end)
 
@@ -80390,8 +80776,29 @@ return false
 end
 
 local v124 = arg._inputHook:Reserve()
-local v125 = v119.new(mapName, v123.MapAnchor, v123.AliveState, v123.InnerContext.FighterState.Inner, v123.InnerContext.ItemBehaviors, v124)
-v125:Update()
+local recorderOk, v125 = pcall(
+    v119.new,
+    mapName,
+    v123.MapAnchor,
+    v123.AliveState,
+    v123.InnerContext.FighterState.Inner,
+    v123.InnerContext.ItemBehaviors,
+    v124
+)
+if not recorderOk or v125 == nil then
+    v124:Destroy()
+    fn36("Failed to initialize recorder")
+    warn("[MovementRecorder] Recorder initialization failed: " .. tostring(v125))
+    return false
+end
+local updateOk, updateError = pcall(v125.Update, v125)
+if not updateOk then
+    v125:Destroy()
+    fn36("Failed to initialize recorder")
+    warn("[MovementRecorder] Initial recorder update failed: " .. tostring(updateError))
+    return false
+end
+arg._lastRecording = nil
 arg._state = { Kind = "Recording", Recorder = v125 }
 fn36("Now recording")
 return v86[34]
@@ -80402,6 +80809,14 @@ local state = arg._state
 if state.Kind ~= "Recording" then
 return
 end
+if arg._lastRecording == nil then
+    local ok, recording = pcall(state.Recorder.GetRecording, state.Recorder)
+    if ok then
+        arg._lastRecording = recording
+    else
+        warn("[MovementRecorder] Failed to finalize recording: " .. tostring(recording))
+    end
+end
 state.Recorder:Destroy()
 arg._state = { Kind = "Idle" }
 end
@@ -80411,12 +80826,26 @@ local state = arg._state
 if state.Kind ~= "Recording" then
 return
 end
-arg._lastRecording = state.Recorder:GetRecording()
+arg._lastRecording = nil
 arg:_TeardownRecording()
-fn36("Recording stopped")
+if arg._lastRecording ~= nil then
+    fn36("Recording stopped")
+else
+    fn36("Recording stopped, but finalization failed")
+end
 end
 
 index2._StartReplaying = function(arg, arg2)
+local kind = arg._state.Kind
+if kind ~= "Idle" then
+    if kind == "Recording" then
+        fn36("Can't replay while recording")
+    elseif kind == "Replaying" then
+        fn36("Already replaying")
+    end
+    return false
+end
+
 local function finiteNumber(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
 end
@@ -80437,16 +80866,17 @@ end
 
 local v123 = arg:_ResolveStartContext()
 if v123 == nil then
-return false
+    return false
 end
 if type(arg2) ~= "table"
     or type(arg2.MapName) ~= "string" or arg2.MapName == "" or #arg2.MapName > 256
+    or arg2.MapName ~= v123.DuelState:GetMapName()
     or not finiteCFrame(arg2.StartCFrame)
     or not finiteVector3(arg2.DisplayPosition)
     or type(arg2.Keypoints) ~= "table" or #arg2.Keypoints == 0 or #arg2.Keypoints > 50000
-    or type(arg2.Positions) ~= "table" or #arg2.Positions > 100000
+    or type(arg2.Positions) ~= "table" or #arg2.Positions == 0 or #arg2.Positions > 100000
     or type(arg2.LoadoutRequirementSet) ~= "table" then
-    fn36("Recording data is invalid")
+    fn36("Recording data is invalid, incomplete, or for another map")
     return false
 end
 
@@ -80462,6 +80892,12 @@ end
 if arg2.StartEquippedIndex ~= nil and (not finiteNumber(arg2.StartEquippedIndex)
     or arg2.StartEquippedIndex < 0 or arg2.StartEquippedIndex > 4294967295
     or arg2.StartEquippedIndex % 1 ~= 0) then
+    fn36("Recording data is invalid")
+    return false
+end
+if arg2.StartEquippedName ~= nil and (type(arg2.StartEquippedName) ~= "string"
+    or arg2.StartEquippedName == "" or #arg2.StartEquippedName > 256
+    or arg2.LoadoutRequirementSet[arg2.StartEquippedName] ~= true) then
     fn36("Recording data is invalid")
     return false
 end
@@ -80498,7 +80934,9 @@ for _, keypoint in ipairs(arg2.Keypoints) do
             fn36("Recording data is invalid"); return false
         end
     elseif actionKind == "Equip" then
-        if not finiteNumber(action.Index) or action.Index < 0 or action.Index > 4294967295 or action.Index % 1 ~= 0 then
+        if not finiteNumber(action.Index) or action.Index < 0 or action.Index > 4294967295 or action.Index % 1 ~= 0
+            or (action.ItemName ~= nil and (type(action.ItemName) ~= "string" or action.ItemName == "" or #action.ItemName > 256
+                or arg2.LoadoutRequirementSet[action.ItemName] ~= true)) then
             fn36("Recording data is invalid"); return false
         end
     elseif actionKind ~= "Jump" and actionKind ~= "Slide" then
@@ -80518,100 +80956,54 @@ for _, sample in ipairs(arg2.Positions) do
     lastValidatedPositionOffset = sample.Offset
 end
 
-local kind = arg._state.Kind
-
-if kind ~= "Idle" then
-if kind == "Recording" then
-fn36("Can't replay while recording")
-elseif kind == "Replaying" then
-fn36("Already replaying")
+local availableItems = {}
+for _, item in v123.InnerContext.ItemBehaviors:GetItems() do
+    if type(item.Name) == "string" and item.Name ~= "" then
+        availableItems[item.Name] = true
+    end
 end
-
-return v86[153]
-end
-
-if type(arg2) ~= "table"
-or type(arg2.MapName) ~= "string"
-or arg2.MapName == ""
-or typeof(arg2.StartCFrame) ~= "CFrame"
-or type(arg2.Keypoints) ~= "table"
-or type(arg2.Positions) ~= "table"
-or #arg2.Keypoints == 0 then
-fn36("Recording is invalid or incomplete")
-return false
-end
-
-local lastKeypointOffset = -math.huge
-for _, keypoint in ipairs(arg2.Keypoints) do
-if type(keypoint) ~= "table" or type(keypoint.Offset) ~= "number" or keypoint.Offset ~= keypoint.Offset or keypoint.Offset < 0 or keypoint.Offset < lastKeypointOffset or type(keypoint.Action) ~= "table" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-lastKeypointOffset = keypoint.Offset
-local action = keypoint.Action
-local kind = action.Kind
-if kind == "Move" then
-if typeof(action.Direction) ~= "Vector3" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind == "Crouch" then
-if type(action.Crouching) ~= "boolean" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind == "Look" then
-if typeof(action.CFrame) ~= "CFrame" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind == "ItemInput" then
-if type(action.InputType) ~= "string" or action.InputType == "" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind == "QuickAttack" then
-if type(action.AttackType) ~= "string" or action.AttackType == "" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind == "Equip" then
-if type(action.Index) ~= "number" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-elseif kind ~= "Jump" and kind ~= "Slide" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-end
-
-local lastPositionOffset = -math.huge
-for _, sample in ipairs(arg2.Positions) do
-if type(sample) ~= "table" or type(sample.Offset) ~= "number" or sample.Offset ~= sample.Offset or sample.Offset < 0 or sample.Offset < lastPositionOffset or typeof(sample.Position) ~= "Vector3" then
-fn36("Recording is invalid or incomplete")
-return false
-end
-lastPositionOffset = sample.Offset
+for requirement in pairs(arg2.LoadoutRequirementSet) do
+    if not availableItems[requirement] then
+        fn36(string.format("Missing required item: %s", requirement))
+        return false
+    end
 end
 
 local waypoints = arg._waypoints
-
 if waypoints ~= nil then
-waypoints:SetActivatedRecording(arg2)
+    waypoints:SetActivatedRecording(arg2)
+end
+
+local ok, replayer = pcall(
+    v120.new,
+    v123.AliveState,
+    v123.InnerContext.FighterState.Inner,
+    v123.InnerContext.ItemBehaviors,
+    v123.MapAnchor,
+    arg2,
+    function()
+        return arg:_IsRoundActive()
+    end,
+    function(arg3)
+        arg:_FinishReplaying(arg3)
+    end
+)
+if not ok or replayer == nil then
+    if waypoints ~= nil then
+        waypoints:SetActivatedRecording(nil)
+    end
+    fn36("Failed to initialize replay")
+    warn("[MovementRecorder] Replayer initialization failed: " .. tostring(replayer))
+    return false
 end
 
 arg._state = {
-Kind = "Replaying",
-Replayer = v120.new(v123.AliveState, v123.InnerContext.FighterState.Inner, v123.InnerContext.ItemBehaviors, v123.MapAnchor, arg2, function()
-return arg:_IsRoundActive()
-end, function(arg3)
-arg:_FinishReplaying(arg3)
-end),
+    Kind = "Replaying",
+    Replayer = replayer,
 }
 
 fn36("Now replaying")
-return v86[34]
+return true
 end
 
 index2._TeardownReplay = function(arg)
@@ -80647,6 +81039,12 @@ if arg2 == "Diverged" then
 fn36("Replay stopped (off course)")
 elseif arg2 == "InvalidState" then
 fn36("Replay stopped (character or map state changed)")
+elseif arg2 == "CouldNotAlign" then
+fn36("Replay stopped (could not align to the recording start)")
+elseif arg2 == "ActionFailed" then
+fn36("Replay stopped (an action failed)")
+elseif arg2 == "StartItemNotReady" then
+fn36("Replay stopped (starting item could not be equipped or became ready)")
 else
 fn36("Finished replaying")
 end
@@ -80660,6 +81058,7 @@ return
 end
 
 if kind == "Recording" then
+arg._lastRecording = nil
 arg:_TeardownRecording()
 v115:Set(tbl18, false)
 
