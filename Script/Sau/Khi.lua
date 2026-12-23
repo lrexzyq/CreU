@@ -119,6 +119,7 @@ local function sleepy_install_error_capture()
             or string.find(line, "Failed to find constant in 'PlayAnimation'", 1, true) ~= nil
             or string.find(line, "[KHI Ragebot Debug]", 1, true) ~= nil
             or string.find(line, "[KHI Ragebot Error]", 1, true) ~= nil
+            or string.find(line, "[KHI ClientItem Guard]", 1, true) ~= nil
 
         if matchesTarget then
             if not active then
@@ -70900,7 +70901,6 @@ local v116 = tbl17.jA()
 tbl17.jB()
 local v117 = tbl17.jy()
 local v118 = tbl17.jC()
-local cframeCodec = tbl17.cN()
 local lastShotDebugAt = 0
 local vector = Vector3.new(0, -0.7, 0.05)
 local vector2 = Vector3.new(0, -3.85, 0.05)
@@ -70967,17 +70967,6 @@ end
 local v120 = arg._partGlue:Acquire(arg5, hitboxHead)
 arg._gluedOurPart = arg5
 local aimOffset = (ragebot.AimOffset == "Head" and Vector3.new(0, 1.5, 0) or v119) + prediction
-local hitPointData = tbl22
-pcall(function()
-local surfacePoint = hitboxHead:GetClosestPointOnSurface(hitboxHead.Position + aimOffset)
-local objectPoint = hitboxHead.CFrame:PointToObjectSpace(surfacePoint)
-if typeof(objectPoint) == "Vector3" then
-if objectPoint.Magnitude < 0.00001 then
-objectPoint = Vector3.new(0, -math.max(hitboxHead.Size.Y * 0.45, 0.05), 0)
-end
-hitPointData = cframeCodec.encode(CFrame.new(objectPoint))
-end
-end)
 local n
 
 if flag19 then
@@ -70996,7 +70985,7 @@ local v122 = (flag19 and { tbl19 } or { tbl21 })[v86[63]]
 return n, function()
 local before = arg4.ShotRequestCount or 0
 local fired, fireError = pcall(function()
-arg4:ShootEncoded(v121, v122, hitboxHead, hitPointData)
+arg4:ShootEncoded(v121, v122, hitboxHead, tbl22)
 end)
 if not fired then
 pcall(warn, "[KHI Ragebot Error] " .. tostring(fireError))
@@ -71016,16 +71005,12 @@ else
 end
 end)
 local localPosition = arg5 and arg5.Position or Vector3.zero
-local targetPosition = hitboxHead.Position
+local targetRoot = arg3.AliveState and arg3.AliveState.RootPart or nil
+local targetPosition = targetRoot and targetRoot.Position or Vector3.zero
+local hitboxAnchorPosition = hitboxHead.Position
 local distance = (targetPosition - localPosition).Magnitude
-local objectOffset = "unknown"
-pcall(function()
-local decoded = cframeCodec.decode(hitPointData)
-if decoded ~= nil then
-objectOffset = tostring(decoded.Position)
-end
-end)
-pcall(warn, "[KHI Ragebot Debug] target=" .. targetName .. " weapon=" .. tostring(arg4.Name) .. " distance=" .. string.format("%.2f", distance) .. " raycast=" .. tostring(arg4.IsRaycast) .. " requests=" .. tostring(before) .. "->" .. tostring(arg4.ShotRequestCount) .. " local=" .. tostring(localPosition) .. " targetPos=" .. tostring(targetPosition) .. " hitLocal=" .. objectOffset)
+local rootDistanceValid = targetRoot ~= nil and arg5 ~= nil
+pcall(warn, "[KHI Ragebot Debug] target=" .. targetName .. " weapon=" .. tostring(arg4.Name) .. " worldDistance=" .. (rootDistanceValid and string.format("%.2f", distance) or "unavailable") .. " raycast=" .. tostring(arg4.IsRaycast) .. " requests=" .. tostring(before) .. "->" .. tostring(arg4.ShotRequestCount) .. " localRoot=" .. tostring(localPosition) .. " targetRoot=" .. tostring(targetPosition) .. " fakeHitboxAnchor=" .. tostring(hitboxAnchorPosition) .. " hitLocal=0, 1, 0")
 end
 end
 end
@@ -95382,6 +95367,7 @@ end)(nil, nil, nil)
 NATIVE[4577] = (function(vm, vm2, vm3)
 	return function(ups, _2, _3)
 		local up1 = ups[1]
+		local skippedInputWarnAt = 0
 		return function(arg1, arg2, camera, part)
 			if camera then
 				if not shot_cframe_ok(camera) then
@@ -95399,7 +95385,12 @@ NATIVE[4577] = (function(vm, vm2, vm3)
 				set_identity(2)
 				pcall(function()
 					up1[6][up1[5]]:SetReplicate("IsSprinting", false)
-					arg1:Input(arg2)
+					if arg1 ~= nil and arg2 ~= nil then
+						arg1:Input(arg2)
+					elseif os.clock() - skippedInputWarnAt >= 1 then
+						skippedInputWarnAt = os.clock()
+						warn("[KHI ClientItem Guard] skipped Input call because arg1 or arg2 was nil; arg1=" .. tostring(arg1) .. " arg2=" .. tostring(arg2))
+					end
 				end)
 				set_identity(8)
 			end)
