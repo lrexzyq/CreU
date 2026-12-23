@@ -1,4 +1,4 @@
--- Local startup diagnostics; contains stage names and errors only.
+ 
 local function sleepy_boot(stage)
     local message = "[sleepy.gg] " .. tostring(stage)
     pcall(print, message)
@@ -7,9 +7,147 @@ local function sleepy_boot(stage)
     end
 end
 sleepy_boot("startup entered")
--- Embedded KHI2 engine (patched: exports K.Tbl17). Loaded lazily by the khi engine tab.
+
+local function sleepy_install_error_capture()
+    local env = _G
+    pcall(function()
+        local candidate = getgenv()
+        if type(candidate) == "table" then
+            env = candidate
+        end
+    end)
+
+    local old = env.__SleepyErrorCapture
+    if type(old) == "table" and old.connection then
+        pcall(function()
+            old.connection:Disconnect()
+        end)
+    end
+
+    local serviceOk, logService = pcall(function()
+        return game:GetService("LogService")
+    end)
+    if not serviceOk or not logService then
+        env.__SleepyErrorCaptureUnavailable = true
+        return
+    end
+
+    local buffer = {}
+    local active = false
+    local flushId = 0
+
+    local function append_message(message)
+        if #buffer >= 80 then
+            table.remove(buffer, 1)
+        end
+        buffer[#buffer + 1] = tostring(message)
+    end
+
+    local function copy_report()
+        local report = "[Sleepy runtime diagnostic]\n"
+            .. "Captured at clock=" .. tostring(os.clock()) .. "\n\n"
+            .. table.concat(buffer, "\n")
+        env.__SleepyLastRuntimeError = report
+
+        local copyFn
+        pcall(function()
+            copyFn = env.setclipboard or env.toclipboard or env.writeclipboard
+                or _G.setclipboard or _G.toclipboard or _G.writeclipboard
+        end)
+
+        local copied = false
+        if type(copyFn) == "function" then
+            copied = pcall(copyFn, report)
+        end
+
+        local saved = false
+        if not copied then
+            local appendFn
+            pcall(function()
+                appendFn = env.appendfile or _G.appendfile
+            end)
+            if type(appendFn) == "function" then
+                saved = pcall(appendFn, "Sleepy-runtime-errors.log", report .. "\n\n")
+            end
+            if not saved then
+                local writeFn
+                pcall(function()
+                    writeFn = env.writefile or _G.writefile
+                end)
+                if type(writeFn) == "function" then
+                    saved = pcall(writeFn, "Sleepy-runtime-errors.log", report)
+                end
+            end
+        end
+
+        if copied then
+            pcall(print, "[Sleepy] Captured the runtime error and copied its stack trace to clipboard.")
+        elseif saved then
+            pcall(print, "[Sleepy] Captured the runtime error in Sleepy-runtime-errors.log.")
+        else
+            pcall(print, "[Sleepy] Captured the runtime error in __SleepyLastRuntimeError; clipboard and file APIs are unavailable.")
+        end
+
+        active = false
+        table.clear(buffer)
+    end
+
+    local function schedule_copy()
+        flushId += 1
+        local currentId = flushId
+        if type(task) == "table" and type(task.delay) == "function" then
+            local ok = pcall(task.delay, 0.65, function()
+                if active and currentId == flushId then
+                    copy_report()
+                end
+            end)
+            if ok then
+                return
+            end
+        end
+        if active then
+            copy_report()
+        end
+    end
+
+    local function on_message(message)
+        local line = tostring(message)
+        local matchesTarget =
+            string.find(line, "Argument 2 missing or nil", 1, true) ~= nil
+            or string.find(line, "Attempt to get Signal::1", 1, true) ~= nil
+            or string.find(line, "ReplicatedStorage not found in fetchMethod", 1, true) ~= nil
+            or string.find(line, "Failed to find constant in 'PlayAnimation'", 1, true) ~= nil
+            or string.find(line, "[KHI Ragebot Debug]", 1, true) ~= nil
+            or string.find(line, "[KHI Ragebot Error]", 1, true) ~= nil
+
+        if matchesTarget then
+            if not active then
+                table.clear(buffer)
+            end
+            active = true
+            append_message(line)
+            schedule_copy()
+        elseif active then
+            append_message(line)
+            schedule_copy()
+        end
+    end
+
+    local connected, connection = pcall(function()
+        return logService.MessageOut:Connect(on_message)
+    end)
+    if connected and connection then
+        env.__SleepyErrorCapture = { connection = connection }
+        env.__SleepyErrorCaptureUnavailable = nil
+    else
+        env.__SleepyErrorCaptureUnavailable = true
+    end
+end
+
+pcall(sleepy_install_error_capture)
+ 
 getgenv().SleepyKhi = { source = [=====[
--- KHI2 v59 compatibility bootstrap: discover executor APIs, validate optional calls, and isolate failures.
+ 
 local __native_getgenv = getgenv
 local __native_getfenv = getfenv
 local __executor_env
@@ -1109,7 +1247,7 @@ function QoL:_PulseQuickMeleeVisual()
 local visual=self._quickMeleeIndicator
 if not visual or not self:_QuickMeleeVisualEnabled() then return end
 
--- Quick-melee feedback is independent of the shoot-button cadence.
+ 
 local now=os.clock()
 visual._pulseUntil=now+0.075
 visual._semiReleaseUntil=visual._pulseUntil
@@ -1118,7 +1256,7 @@ visual._semiConfirmUntil=nil
 visual._lastSemiObserved=nil
 visual._semiNextPulseAt=0
 visual:_StartRender()
--- Apply the native button color synchronously without waiting for a poll.
+ 
 visual:_Show()
 end
 function QoL:_StopQuickMeleeVisual()
@@ -1188,8 +1326,8 @@ local oldTryInputs=rawget(class,"_TryQuickAttackInputs")
 local function active()
 return self:_InstaReloadEnabled() or self:_AutoEquipQuickMeleeEnabled()
 end
--- The patch is globally installed on the class while Insta Reload is enabled,
--- but it may alter behavior only during this feature's own reload-triggered call.
+ 
+ 
 local function pendingFor(system)
 local pending=self._quickReload
 if not pending or pending.Canceled
@@ -1233,10 +1371,10 @@ return item~=nil and item==system._quick_attack_target_item
 and type(item.Info)=="table" and item.Info.Type=="Melee"
 end
 local function newOnEquip(system,item)
--- Equip Wait Cancel uses the Utility quick-attack binding only as
--- an equip handoff. It deliberately does not execute Utility attack inputs.
--- Once the mapped Utility item is equipped, cancel the queued action and
--- return to the originally equipped item with the normal skip-animation flag.
+ 
+ 
+ 
+ 
 local pending=pendingFor(system)
 if pending and pending.Mode=="AutoEquipAnimationCancel" then
  if item and item==pending.Target and item:Get("QuickAttackQueued")
@@ -1252,8 +1390,8 @@ if pending and pending.Mode=="AutoEquipAnimationCancel" then
  end
  return
 end
--- Capture authorization synchronously during the Insta Reload dispatch.
--- A manually pressed Quick Melee always uses the game's original handler.
+ 
+ 
 local authorized=isDispatching(system,"Melee",item) and isInstaMeleeTarget(system,item)
 if not authorized then return oldOnEquip(system,item) end
 local pending=pendingFor(system)
@@ -1302,8 +1440,8 @@ end
 return table.unpack(result,2,result.n)
 end
 local function newTryInputs(system,item,...)
--- Only the reload-triggered quick attack is converted to ordinary Attack.
--- All manual/native quick attacks retain their original configured inputs.
+ 
+ 
 if not isAuthorizedEquip(system,item) or not isInstaMeleeTarget(system,item) then
  return oldTryInputs(system,item,...)
 end
@@ -1425,10 +1563,10 @@ local library=self._itemLibrary
 local defaults=library and library.QUICK_ATTACK_ITEM_INDEX_DEFAULTS
 if type(defaults)~="table" or type(fighter.Items)~="table" then return nil end
 
--- Equip Wait Cancel cross-routes the two quick-attack bindings:
--- a melee item uses Utility; a utility item uses Melee. The equipped item type
--- is read from the live Fighter.EquippedItem first. The handoff is canceled
--- on equip before any configured quick-attack inputs can execute.
+ 
+ 
+ 
+ 
 if mode=="InstaReload" or mode=="AutoEquipAnimationCancel" then
 local action
 if mode=="AutoEquipAnimationCancel" then
@@ -1521,8 +1659,8 @@ return
 end
 
 if system._is_quick_attacking or system._quick_attack_target_item~=nil then pending.Finished=true; return end
--- Start the native action first. Feedback is applied immediately after the
--- live QuickAttackSystem confirms that this melee action actually started.
+ 
+ 
 local currentSettings=self._config.Data.ItemModifiers
 if self._context.Inner~=inner or inner.ItemBehaviors:GetEquipped()~=gun
 or not self:_QuickMeleeOverrideEnabled(mode)
@@ -1531,9 +1669,9 @@ pending.Finished=true
 return
 end
 local before=system._quick_attack_hash
--- Open Insta Reload's special input path only around this one reload-triggered call.
+ 
 pending.Dispatching=true
--- Quick Melee retains its native visual feedback; Insta Reload owns its short hold.
+ 
 if mode=="QuickMelee" then self:_PulseQuickMeleeVisual() end
 local ok,err=pcall(system.InputDown,system,action)
 pending.Dispatching=false
@@ -1544,7 +1682,7 @@ and system._quick_attack_target_item==target then
 pending.Hash=hash
 pending.Triggered=true
 if mode=="InstaReload" or mode=="AutoEquipAnimationCancel" then
--- _OnEquip uses a zero-delay handoff and cancels back to the original equipped item.
+ 
 pending.Released=true
 else
 self:_ReleaseQuickReload(pending)
@@ -1803,8 +1941,8 @@ function K.ParentGui(gui)
 end
 K.hudParent = hudParent
 
--- QueryDescendants is optional on some client builds. Preserve native query behavior
--- when present; otherwise support the selectors used by KHI2 through GetDescendants.
+ 
+ 
 function K.QueryDescendants(root, selector)
     if root == nil then return {} end
     local native_ok, native_result = pcall(function()
@@ -2257,9 +2395,9 @@ local v86 = {
 
 local tbl17: { [string]: any } = { cache = {} }
 K.Tbl17 = tbl17
--- Studies a recorded session and extracts a DIRECTION-FREE style profile:
--- how the hand moves (smoothness, correction twitch, tremor) - never where
--- it pointed and never how good the aim was.
+ 
+ 
+ 
 local function studyStyle(samples)
 	if type(samples) ~= "table" then return nil end
 	local ts, xs, ys = {}, {}, {}
@@ -2315,7 +2453,7 @@ local function studyStyle(samples)
 		prevVx, prevVy = vxx, vyy
 	end
 	local avgSpd = spdSum / math.max(1, m - 1)
-	-- speed distribution: percentiles and consistency
+	 
 	local sorted = {}
 	for i = 1, #speeds do sorted[i] = speeds[i] end
 	table.sort(sorted)
@@ -2341,7 +2479,7 @@ local function studyStyle(samples)
 	if snap ~= snap then snap = 1 end
 	if snap < 0.5 then snap = 0.5 end
 	if snap > 6 then snap = 6 end
-	-- jerk -> smoothness
+	 
 	local jerkSum, jerkN = 0, 0
 	for i = 3, m do
 		local dt = ts[i] - ts[i - 1]
@@ -2352,7 +2490,7 @@ local function studyStyle(samples)
 		jerkN = jerkN + 1
 	end
 	local avgJerk = jerkN > 0 and jerkSum / jerkN or 0
-	-- tremor: moving-average deviation
+	 
 	local tremSum, tremN = 0, 0
 	local win = 5
 	for i = win, m do
@@ -2376,7 +2514,7 @@ local function studyStyle(samples)
 	smoothness = 1 - math.clamp(smoothness, 0, 1)
 	if tremor > 120 then tremor = 120 end
 	if twitch > 40 then twitch = 40 end
-	-- correction/hold timing, axis preference, studied texture frequency
+	 
 	local runs = {}
 	local runStart = nil
 	for i = 1, #speeds do
@@ -2404,10 +2542,10 @@ local function studyStyle(samples)
 		if hbias > 0.95 then hbias = 0.95 end
 	end
 	local texFreq = math.clamp(twitch * 3.1416, 5, 50)
-	-- MASTERED ANALYSIS v2: segment the session at every direction
-	-- reversal and learn HOW this player moves (never WHERE they aimed):
-	-- attack envelope (accelerate-into-move vs settle shape), overshoot
-	-- tendency, micro-correction scale, burst cadence, dwell (holds).
+	 
+	 
+	 
+	 
 	local envSum = {0, 0, 0, 0, 0, 0, 0, 0}
 	local effSum, effN = 0, 0
 	local envN = 0
@@ -2491,13 +2629,13 @@ local function studyStyle(samples)
 		env = {0.7, 0.85, 0.9, 0.85, 0.75, 0.65, 0.55, 0.45}
 	end
 	local overshoot = segCount > 0 and overshootHits / segCount or 0
-	-- dwell: share of time nearly still (patience / holds)
+	 
 	local stillN = 0
 	for i = 1, #speeds do
 		if speeds[i] < p50 * 0.25 then stillN = stillN + 1 end
 	end
 	local dwellRatio = #speeds > 0 and stillN / #speeds or 0
-	-- burst cadence: mean gap between starts of high-speed bursts
+	 
 	local burstStarts = {}
 	local inBurst = false
 	for i = 1, #speeds do
@@ -2534,16 +2672,16 @@ local function studyStyle(samples)
 			if bs == bs and bs >= 1 and bs <= 12 then burstStrength = bs end
 		end
 	end
-	-- micro amplitude: median distance of small corrective moves
+	 
 	local microAmp = tremor * 0.4
 	if #microAmps > 0 then
 		table.sort(microAmps)
 		local mid = microAmps[math.max(1, math.ceil(#microAmps / 2))]
 		if mid == mid and mid >= 0 then microAmp = mid end
 	end
-	-- gain curve: how aggressively this person closes error at each
-	-- distance (samples are error vectors: finger minus dot). This is
-	-- their aiming TECHNIQUE - no direction, no replay.
+	 
+	 
+	 
 	local gainCurve = {1, 1, 1, 1}
 	local closeSpd = nil
 	do
@@ -2577,8 +2715,8 @@ local function studyStyle(samples)
 				end
 			end
 		end
-		-- absolute closing activity per distance band (px/s): the actual
-		-- speed this person corrects at each error scale while tracking
+		 
+		 
 		closeSpd = {300, 300, 300, 300}
 		local filled = {false, false, false, false}
 		for b = 1, 4 do
@@ -2609,8 +2747,8 @@ local function studyStyle(samples)
 			end
 		end
 	end
-	-- tracking tolerance: median |error| this person held while following
-	-- the dot - their steady-state band (aim holds inside it, no motion)
+	 
+	 
 	local emags = {}
 	for i = 1, m do
 		emags[#emags + 1] = math.sqrt(xs[i] * xs[i] + ys[i] * ys[i])
@@ -2619,8 +2757,8 @@ local function studyStyle(samples)
 	local tolerance = emags[math.max(1, math.ceil(#emags * 0.5))] or 18
 	if tolerance ~= tolerance or tolerance < 4 then tolerance = 18 end
 	if tolerance > 90 then tolerance = 90 end
-	-- lead/lag tendency (needs dot-stored recordings): positive = trails
-	-- the dot (reactive), negative = cuts ahead (anticipator)
+	 
+	 
 	local anticipate = 0
 	if dotOk >= m - 1 then
 		local antiSum, antiW = 0, 0
@@ -2647,11 +2785,11 @@ local function studyStyle(samples)
 	if anticipate < -1 then anticipate = -1 end
 	if anticipate > 1 then anticipate = 1 end
 	local leadScale = math.clamp(1 - anticipate * 0.6, 0.3, 1.5)
-	-- SHAKE ANALYSIS: does this person aim shakily, and HOW shaky?
-	-- - ShakeAmp: frame-to-frame second-difference (physical px of jitter)
-	-- - ShakeHz: fine direction changes per second (how fast they shake)
-	-- - ShakeEpisodic: windowed variance (constant shaker vs bursty)
-	-- - Shake: composite score [0,1] - the calibrated "how shaky"
+	 
+	 
+	 
+	 
+	 
 	local jdSum, jdN = 0, 0
 	for i = 3, m do
 		local ddx = xs[i] - 2 * xs[i - 1] + xs[i - 2]
@@ -2675,7 +2813,7 @@ local function studyStyle(samples)
 	local shakeHz = fineRev / (2 * math.max(0.5, dur))
 	if shakeHz ~= shakeHz or shakeHz < 0 then shakeHz = 0 end
 	if shakeHz > 30 then shakeHz = 30 end
-	-- episodic: coefficient of variation of windowed fine-shake
+	 
 	local winAmps = {}
 	local wi = 1
 	while wi + 11 <= m do
@@ -2703,7 +2841,7 @@ local function studyStyle(samples)
 		if episodic ~= episodic then episodic = 0 end
 		if episodic > 1 then episodic = 1 end
 	end
-	-- composite shakiness score [0,1]
+	 
 	local tremN = math.clamp(tremor / 45, 0, 1)
 	local effForShake = effN > 0 and (effSum / effN) or 0.7
 	local shake = math.clamp(
@@ -2748,10 +2886,10 @@ local function studyStyle(samples)
 	}
 end
 do
--- Custom Aimbot Recorder (KHI-styled): a red dot moves across the panel
--- canvas; the player tracks it with mouse or finger. Confirm STUDIES the
--- session into a style profile saved at config (Aimbot.RecordedStyle); the
--- "Recorded Style" aim mode applies only the studied style around the target.
+ 
+ 
+ 
+ 
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
@@ -2759,7 +2897,7 @@ local GuiService = game:GetService("GuiService")
 local REC_PATH = "kiciahook/rivals_v3/aim_recorder.json"
 local SESSION_TIME = 20
 
--- KHI theme fallbacks; live values are read from config Theme.* on every open.
+ 
 local THEME_FALLBACK = {
 	Accent = Color3.fromRGB(197, 59, 59),
 	Outline = Color3.fromRGB(24, 25, 24),
@@ -2772,7 +2910,7 @@ local DOT_RED = Color3.fromRGB(235, 60, 60)
 local OK_GREEN = Color3.fromRGB(120, 230, 140)
 local ERR_RED = Color3.fromRGB(255, 120, 120)
 
--- Panel geometry matches the KHI window design size (919x643).
+ 
 local PANEL_W, PANEL_H = 919, 643
 local CANVAS_X, CANVAS_Y = 16, 90
 local CANVAS_W, CANVAS_H = 887, 459
@@ -3002,10 +3140,10 @@ local function startRenderLoop()
 		local now = os.clock()
 		if now - lastRun < 0.004 then return end
 		lastRun = now
-		-- STAGE 2: red dot + pointer tracking + path drawing (one proven path)
+		 
 		local okFrame, errFrame = pcall(function()
 			if gui == nil or not gui.Enabled or refs == nil then return end
-			-- red dot first: same stage as the (working) line drawing, tick-based clock
+			 
 			dotTick = dotTick + 1
 			local dotR = 17
 			local rd = refs.redDot
@@ -3094,7 +3232,7 @@ local function startRenderLoop()
 				end
 			end)
 		end
-		-- STAGE 3: visible liveness heartbeat while idle
+		 
 		if state == "idle" and not loopWarned and now - lastBeat >= 0.5 then
 			lastBeat = now
 			beatTick = beatTick + 1
@@ -3539,7 +3677,7 @@ local function openPanel()
 		if info ~= nil then savedInfo = info end
 	end)
 	if state == "recording" then
-		-- session keeps running
+		 
 	elseif state == "done" and lastRecording ~= nil then
 		setStatus(string.format("Unsaved recording %.1fs - %d samples - press Confirm", lastRecording.Duration, #lastRecording.Samples), theme.TextColor)
 	else
@@ -28774,7 +28912,7 @@ end
 if prof==nil then
 return l:_Linear(target,tonumber(N and N.Speed)or 0.35)
 end
--- one-time session upgrade: re-study pre-v2 profiles with the mastered analyzer
+ 
 if not l._styleUpgraded then
 l._styleUpgraded=true
 local sv=tonumber(prof~=nil and prof.StyleVersion or nil)or 1
@@ -28848,11 +28986,11 @@ if leadScale>1.5 then leadScale=1.5 end
 local shakeAmp=tonumber(prof.ShakeAmp)
 if shakeAmp==nil or shakeAmp~=shakeAmp or shakeAmp<0 then shakeAmp=micro*shake end
 if shakeAmp>60 then shakeAmp=60 end
--- STUDIED FOLLOWER: how this person tracked the red dot.
--- Inside their tracking tolerance -> hold rock-steady (zero oscillation).
--- Outside -> close the gap at their studied per-distance speed, shaped
--- by their attack envelope over the progress of this correction. Style
--- texture exists only while actually moving. Never a replay of direction.
+ 
+ 
+ 
+ 
+ 
 local dead=math.clamp(tol*0.6,6,26)
 dead=dead*(1+dwell*0.3)
 dead=dead*(1-shake*0.25)
@@ -28860,7 +28998,7 @@ local origin=l._getAimOrigin()
 local ex, ey=target.X-origin.X, target.Y-origin.Y
 local el=math.sqrt(ex*ex+ey*ey)
 if el~=el then return end
--- studied lead: heavily smoothed target velocity, only at range
+ 
 local leadX, leadY=0,0
 if l._styleTgtX~=nil then
 local tvx=target.X-l._styleTgtX
@@ -28888,8 +29026,8 @@ local lsc=maxLead/lm
 leadX, leadY=leadX*lsc, leadY*lsc
 end
 end
--- hysteresis: enter hold only well inside the band, leave only outside
--- it - no flicker between phases at the boundary
+ 
+ 
 local holding=l._styleHolding==true
 if holding then
 if el>dead then holding=false end
@@ -28898,7 +29036,7 @@ if el<=dead*0.6 then holding=true end
 end
 l._styleHolding=holding
 if holding then
--- HOLD phase: rock steady; creep with a moving target (smooth pursuit)
+ 
 l._styleE0=nil
 l._styleVelX, l._styleVelY=0, 0
 local holdA=1-math.exp(-math.max(0.01,tonumber(N and N.Speed)or 0.35)*33*step)
@@ -28912,7 +29050,7 @@ end
 l._move((ex+pursX)*holdA,(ey+pursY)*holdA)
 return
 end
--- CORRECTION phase: studied closing speed + attack envelope
+ 
 local e0=l._styleE0
 if e0==nil or el>e0 or el<e0*0.45 then e0=el end
 l._styleE0=e0
@@ -28960,8 +29098,8 @@ if moveMag>el*capF then moveMag=el*capF end
 if moveMag<el*0.05 then moveMag=el*0.05 end
 local dx=ex/el*moveMag
 local dy=ey/el*moveMag
--- studied shakiness as texture: their physical shake, CALMED to 45% -
--- the better-aim version of the same person (same rhythm, less shake)
+ 
+ 
 if shakeAmp>0.5 then
 local jr=math.sin(t*tf)*math.sin(t*tf*1.63+2.1)*math.sin(t*tf*2.57+4.4)
 local jrr=math.sin(t*tf*1.09+1.2)*math.sin(t*tf*1.8+3.6)*math.sin(t*tf*2.36+0.7)
@@ -28973,13 +29111,13 @@ dy=dy+jrr*mc*vA
 if dx~=dx then dx=0 end
 if dy~=dy then dy=0 end
 end
--- pull toward the studied lead point (better aim on moving targets)
+ 
 dx=dx+leadX*0.15
 dy=dy+leadY*0.15
 if dx~=dx then dx=0 end
 if dy~=dy then dy=0 end
--- studied response smoothing: erratic recorders get filtered, steady
--- ones stay responsive (the studied SpeedVar drives the filter)
+ 
+ 
 local smF=0.55-math.clamp(tonumber(prof.SpeedVar)or 0.3,0,1)*0.25-math.clamp(shake,0,1)*0.15
 local pvx=dx
 local pvy=dy
@@ -28987,7 +29125,7 @@ if type(l._styleVelX)=="number" and l._styleVelX==l._styleVelX then pvx=l._style
 if type(l._styleVelY)=="number" and l._styleVelY==l._styleVelY then pvy=l._styleVelY end
 dx=dx*smF+pvx*(1-smF)
 dy=dy*smF+pvy*(1-smF)
--- style displacement never exceeds the approach budget
+ 
 local dm=math.sqrt(dx*dx+dy*dy)
 local maxD=moveMag+shakeAmp*0.45*k*0.25+0.5
 if dm>maxD and dm>0 then
@@ -29449,7 +29587,7 @@ return tbl18
 end
 
 index2._Initialize = function(arg)
-v115:BindToRenderStep(arg._boundId, Enum.RenderPriority.First.Value, function()
+v115:BindToRenderStep(arg._boundId, Enum.RenderPriority.Camera.Value - 1, function()
 arg:_RenderStepUpdate()
 end)
 end
@@ -31544,7 +31682,7 @@ local tbl18 = { ["\0"] = arg2, ["\1"] = arg3, ["\2"] = arg4, ["\3"] = arg5, ["\4
 local tbl19 = arg.IsRaycast and { ["\1"] = tbl18, ["\2"] = true } or { ["\1"] = tbl18 }
 fireServer(useItemRemote, arg.ObjectId, v116.encode("StartShooting"), tbl19, nil)
 arg.ShotRequestCount = arg.ShotRequestCount + 1
--- Record the encoded shot request for the shared Aimbot/Silent Aim rule.
+ 
 __kiciaLastShotAt = os.clock()
 __kiciaLastShotObjectId = arg.ObjectId
 
@@ -33876,7 +34014,7 @@ head = head or model:FindFirstChild("Head")
 body = body or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
 local root = v102(entity, "RootPart")
 body = body or root or head
--- Never label a torso/root part as a head; head-only targeting must skip headless NPCs.
+ 
 return head, body
 end
 
@@ -34359,7 +34497,7 @@ local state = character and character.State
 local measuredVelocity = state and state.Velocity
 if typeof(measuredVelocity) ~= "Vector3" then return screenPoint end
 
--- Reset the filter when the selected target changes, avoiding stale velocity.
+ 
 local now = os.clock()
 local targetChanged = arg._predictionTarget ~= target
 if targetChanged or typeof(arg._predictionVelocity) ~= "Vector3" then
@@ -34373,12 +34511,12 @@ local dt = math.clamp(now - (arg._predictionClock or now), 0, 0.1)
 arg._predictionClock = now
 arg._predictionAge = math.min((arg._predictionAge or 0) + dt, 1)
 
--- Low-pass filter measured velocity to suppress startup spikes and per-frame jitter.
+ 
 local smoothingTime = 0.3
 local alpha = 1 - math.exp(-dt / smoothingTime)
 arg._predictionVelocity = arg._predictionVelocity:Lerp(measuredVelocity, alpha)
 
--- Fade prediction in over the first 0.45 seconds after target acquisition.
+ 
 local warmup = math.clamp((arg._predictionAge or 0) / 0.75, 0, 1)
 local velocity = arg._predictionVelocity * warmup
 
@@ -34386,8 +34524,8 @@ local cameraPosition = camera.CFrame.Position
 local distance = (worldPoint - cameraPosition).Magnitude
 if distance <= 0 then return screenPoint end
 
--- Slower lead curve: 0% disables prediction, 50% matches the old 36%
--- setting (640 studs/s), and 100% uses 80 studs/s.
+ 
+ 
 local bulletSpeed
 if strength <= 50 then
 bulletSpeed = 1000 - (strength / 50) * 360
@@ -40527,7 +40665,7 @@ end
 end
 
 index2._Load = function(arg)
-if arg._restore ~= nil then
+if arg._restore ~= nil or arg._unsupported == true then
 return v117.VoidOk
 end
 local v119 = getmetatable(viewProfile)
@@ -40553,7 +40691,8 @@ end
 end
 
 if v121 == nil or v122 == nil then
-return v117.err("RequestDataHook", "upvalue_lookup", "ReplicatedStorage not found in fetchMethod")
+arg._unsupported = true
+return v117.VoidOk
 end
 debug.setupvalue(fetch, v121, arg._dummy)
 arg._restore = { FetchMethod = fetch, ServiceIndex = v121, OriginalService = v122 }
@@ -53960,12 +54099,13 @@ return false
 end
 
 index2._Load = function(arg)
-if arg._callRedirect ~= nil then
+if arg._callRedirect ~= nil or arg._unsupported == true then
 return v116.VoidOk
 end
 local playAnimation = v102(viewModelAnimator, "PlayAnimation")
 if playAnimation == nil then
-return v116.err("AnimationDisabler", "function_lookup", "Failed to find PlayAnimation")
+arg._unsupported = true
+return v116.VoidOk
 end
 
 local function fn36(arg2, arg3, ...)
@@ -53983,13 +54123,29 @@ error(v120, v86[186])
 end
 end
 
-local v117 = v115.new({
+local sourceList = {
 { Holder = viewModelAnimator, Name = "PlayIdleAnimation", Target = "PlayAnimation", New = "\0)|b_TSODb35" },
 { Holder = viewModelAnimator, Name = "PlayEquipAnimation", Target = "PlayAnimation", New = "\0)|b_TSODb35" },
 { Holder = viewModelAnimator, Name = "PlaySprintAnimation", Target = "PlayAnimation", New = "\0)|b_TSODb35" },
 { Holder = viewModelAnimator, Name = "Inspect", Target = "PlayAnimation", New = "\0)|b_TSODb35" },
 { Holder = clientViewModel, Name = "PlayAnimation", Target = "PlayAnimation", New = "\0)|b_TSODb35" },
-})
+}
+local findConstant = tbl17.gh()
+local supportedSources = {}
+for _, source in ipairs(sourceList) do
+local routine = source.Holder ~= nil and v102(source.Holder, source.Name) or nil
+if type(routine) == "function" then
+local okFind, constantIndex, constantMethod = pcall(findConstant, routine, source.Target, true)
+if okFind and constantIndex ~= nil and constantMethod ~= nil then
+supportedSources[#supportedSources + 1] = source
+end
+end
+end
+if #supportedSources == 0 then
+arg._unsupported = true
+return v116.VoidOk
+end
+local v117 = v115.new(supportedSources)
 
 local v118 = v117:Initialize()
 if not v118.Ok then
@@ -55128,8 +55284,8 @@ task.spawn(function()
 while true do
 local F = flags()
 if not (st.enabled and F.fullAuto and item ~= nil and isLocalItem(item) and uisSvc:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then break end
--- Do not add a weapon-cooldown-sized delay between bullets. Yield only to
--- the next frame so the game's own firing/cooldown logic remains authoritative.
+ 
+ 
 game:GetService("RunService").Heartbeat:Wait()
 local F2 = flags()
 if not (st.enabled and F2.fullAuto and item ~= nil and isLocalItem(item) and uisSvc:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then break end
@@ -58284,8 +58440,8 @@ setmetatable(tbl18, index2)
 silentAim:Add(v121:ObserveEnabledKeybind({ "SilentAim" }, function(active)
 tbl18._active = active
 if not active then K.MobileShootIndicator.Shared:SetSource("SilentAim", false) end
--- Keep the shared StartShooting observer alive for Aimbot's Shooting rule.
--- Silent Aim's actual shot redirection remains gated by tbl18._active.
+ 
+ 
 arg4:SetEnabled(true)
 end))
 
@@ -58391,8 +58547,8 @@ arg._targetAcquisition:Reset()
 end
 
 index2._UpdateTarget = function(arg, arg2, arg3, arg4)
--- Silent Aim only alters a real StartShooting request. Keep target acquisition
--- warm when Shooting is selected so the first shot is not blocked by a nil target.
+ 
+ 
 if not arg._active or arg3 == nil or v128(arg3, arg4.ActivationConditions, true) then
 arg:_Reset()
 return
@@ -58421,8 +58577,8 @@ index2._HandleInput = function(arg, arg2)
 if arg2.Type ~= "StartShooting" then
 return
 end
--- This observer stays enabled independently from Silent Aim. Record the
--- actual outgoing StartShooting event for Aimbot, then gate redirection.
+ 
+ 
 __kiciaLastShotAt = os.clock()
 __kiciaLastShotObjectId = arg2.ObjectId
 if not arg._active then
@@ -59436,13 +59592,13 @@ end
 return g1.c
 end
 end
--- Shared weapon classification (needed by triggerbot). No new game hooks.
+ 
 do
 local flags = {"Automatic", "IsAutomatic", "AutoFire", "FullAuto", "Continuous"}
 function K.IsContinuousWeapon(weapon)
 local info = weapon and weapon.Info or {}
 local name = string.lower(tostring(weapon and weapon.Name or ""))
--- Known single-shot families must not become held fire through interval heuristics.
+ 
 if name:find("sniper", 1, true) or name == "handgun" or name == "revolver" or name:find("crossbow", 1, true) then return false end
 for _, key in ipairs(flags) do if type(info[key]) == "boolean" then return info[key] end end
 local mode = string.lower(tostring(info.FireMode or "")):gsub("[%s_%-]", "")
@@ -59450,7 +59606,7 @@ if mode == "auto" or mode == "automatic" or mode == "fullauto" then return true 
 if mode == "semi" or mode == "semiauto" or mode == "semiautomatic" or mode == "single" or mode == "singlefire" or mode == "burst" or mode == "burstfire" or mode == "boltaction" then return false end
 local spam = info.InputSpammingEnabled
 if type(spam) == "table" then return spam.StartShooting ~= nil and spam.StartShooting ~= false end
--- Unknown guns are pulsed conservatively, not guessed automatic from fire rate.
+ 
 return false
 end
 function K.IsSniperWeapon(weapon)
@@ -59566,8 +59722,8 @@ self._mobileShootIndicator:SetSource("Triggerbot", false)
 return
 end
 if not self:_CanFireWeapon(weapon) then
--- Automatic weapons can keep their fire state during the normal between-shot cooldown,
--- but reloading/empty/scope/activation failures are handled before this function.
+ 
+ 
 if not continuous then self:_ReleaseShoot() end
 if continuous and self._shootFighter~=nil then
 self._mobileShootIndicator:SetSource("Triggerbot", true, weapon)
@@ -59582,7 +59738,7 @@ inner.FighterState:Input("StartShooting")
 self._mobileShootIndicator:SetSource("Triggerbot", true, weapon)
 elseif (self._semiWait or 0)<=0 then
 self:_ReleaseShoot()
--- A single-shot weapon always receives a matching release, never a held request.
+ 
 local fighter=inner.FighterState
 local ok,err=pcall(fighter.Input,fighter,"StartShooting")
 pcall(fighter.Input,fighter,"FinishShooting")
@@ -59601,10 +59757,10 @@ end
 index2._CheckCrosshair = function(arg, arg2, arg3)
 local currentCamera = v123.CurrentCamera
 if currentCamera == nil then return false end
--- Use the exact viewport-center ray and include every hitbox in this
--- weapon's hitbox class, not ordinary character body parts. This lets the
--- first real hitbox intersection decide the target while avoiding visible
--- body geometry blocking sniper hitboxes before they can be checked.
+ 
+ 
+ 
+ 
 local crosshairPosition = v122()
 if crosshairPosition == nil then return false end
 local ray = currentCamera:ViewportPointToRay(crosshairPosition.X, crosshairPosition.Y)
@@ -59650,9 +59806,9 @@ else
 return v86[153]
 end
 
--- Read the selected set from the live Triggerbot config on every check.
--- The class comes from the active weapon's hitbox set, so Standard and Small
--- weapon profiles cannot leak selections into one another.
+ 
+ 
+ 
 local className = arg._includedHitboxes and arg._includedHitboxes.HitboxHeadSmall == true and "Small" or "Standard"
 local classOptions = v119.HitboxClassOptions[className]
 local classConfig = arg3.TargetHitboxes and arg3.TargetHitboxes[className]
@@ -59707,7 +59863,7 @@ else arg._reactionElapsed += dt end
 else arg._reactionElapsed = nil end
 local ready = onTarget and arg._reactionElapsed ~= nil and arg._reactionElapsed >= triggerbot.ReactionTime
 local wantFire = ready
--- Leaving the selected hitbox stops firing immediately (no release delay).
+ 
 arg._releaseRemaining = 0
 arg:_DriveFire(inner,equipped,wantFire,dt)
 end
@@ -70001,9 +70157,9 @@ local aimbot = data.Aimbot
 local flickbotConditions = flickbotConfig.TargetConditions
 local v129 = v121.new(arg2, arg, flickbotConditions, aimbot.TargetHitboxes[v124.DefaultProfile.Class], function(I,W)return(not data.Flickbot.TargetConditions.Visible) or arg3:Check(I,W,W.Parent);end)
 
--- Flickbot uses a private head-only hitbox view; Aimbot hitbox settings remain untouched.
+ 
 local function getFlickbotHeadHitboxes()
--- buildConfig exposes TargetHitboxes as the class map directly (not under .Classes).
+ 
 local classes = data.Aimbot.TargetHitboxes
 if type(classes) ~= "table" then return nil end
 local result = {}
@@ -70048,8 +70204,8 @@ tbl18:_OnKeybindChanged(arg4)
 end))
 
 local v130 = v125(arg2, flickbot, "features.Aimbot", v129, getFlickbotHeadHitboxes)
--- Flickbot always chooses the closest valid head hitbox. Inheriting Random from
--- the Aimbot hitbox selector makes flick endpoints needlessly inconsistent.
+ 
+ 
 local function fn37(_) tbl18._targetSelection:SetHitboxSelectionMode({Kind = "ClosestToCrosshair"}) end
 flickbot:Connect(v118:GetPropertyChangedSignal({ "Flickbot", "Fov" }), function(f) tbl18._targetSelection:SetMeasure(v115.buildMeasure(f.Radius, data.Flickbot.TargetConditions.WithinFov)); tbl18._fovRender:SetRadius(f.Radius); tbl18._fovRender:SetProperties(f.Circle) end)
 flickbot:Connect(v118:GetPropertyChangedSignal({ "Flickbot", "TargetConditions" }), function(c)
@@ -70139,8 +70295,8 @@ arg._state = "Flicking"
 v116.claim("Flickbot", 10)
 end
 
--- Keep the original target locked, but refresh its best valid head part each
--- frame. This follows head hitbox changes while preventing mid-flick target swaps.
+ 
+ 
 local function refreshFlickTarget(arg, selected)
 if selected == nil or selected.Target == nil then return nil end
 local part = arg._targetSelection:SelectTarget(selected.Target, nil)
@@ -70154,8 +70310,8 @@ end
 return part
 end
 
--- Blend assembly velocity with measured part motion. Smoothing prevents one-frame
--- spikes while still tracking real movement of the head hitbox.
+ 
+ 
 local function getFlickPredictedPosition(selected, part, predictionTime)
 local position = part.Position
 local now = os.clock()
@@ -70265,8 +70421,8 @@ end
 return
 end
 
--- Refresh the locked target's valid head part and predict where it will be
--- when the flick and configured shot delay have both completed.
+ 
+ 
 local targetPart = refreshFlickTarget(arg, selected)
 local currentCamera = v128.CurrentCamera
 if targetPart == nil or currentCamera == nil then
@@ -70317,8 +70473,8 @@ arg:_FinishToCooldown()
 end
 end
 elseif state == "PostShot" then
--- Continue correcting during Shot Delay so a moving target cannot leave the
--- head hitbox between the flick finishing and the shot.
+ 
+ 
 local selected = arg._selected
 local part = refreshFlickTarget(arg, selected)
 if part == nil then
@@ -70564,22 +70720,34 @@ local targetPriority = ragebotConfig.TargetPriority or "Default"
 
 
 if targetPriority == "Default" then
+local best = nil
+local bestDistance = math.huge
+local function consider(fighter)
+if not fn36(fighter) then
+return
+end
+local state = fighter.Character.State
+local root = state and state.RootPart
+local distance = originPosition ~= nil and root ~= nil and (root.Position - originPosition).Magnitude or math.huge
+if best == nil or distance < bestDistance then
+best = fighter
+bestDistance = distance
+end
+end
+
 if prioritizeHackers then
-for _, v116 in arg._playerTags:GetPlayersWith("Hacker") do
-local v117 = arg._fighters.StateByPlayer[v116]
-if v117 ~= nil and fn36(v117) then
-return fn37(v117)
+for _, player in arg._playerTags:GetPlayersWith("Hacker") do
+consider(arg._fighters.StateByPlayer[player])
 end
-end
-end
-
-for k, v116 in arg._fighters.EnemyByPlayer, nil, nil do
-if fn36(v116) then
-return fn37(v116)
+if best ~= nil then
+return fn37(best)
 end
 end
 
-return nil
+for _, fighter in arg._fighters.EnemyByPlayer, nil, nil do
+consider(fighter)
+end
+return best ~= nil and fn37(best) or nil
 end
 
 
@@ -70732,6 +70900,8 @@ local v116 = tbl17.jA()
 tbl17.jB()
 local v117 = tbl17.jy()
 local v118 = tbl17.jC()
+local cframeCodec = tbl17.cN()
+local lastShotDebugAt = 0
 local vector = Vector3.new(0, -0.7, 0.05)
 local vector2 = Vector3.new(0, -3.85, 0.05)
 
@@ -70797,6 +70967,17 @@ end
 local v120 = arg._partGlue:Acquire(arg5, hitboxHead)
 arg._gluedOurPart = arg5
 local aimOffset = (ragebot.AimOffset == "Head" and Vector3.new(0, 1.5, 0) or v119) + prediction
+local hitPointData = tbl22
+pcall(function()
+local surfacePoint = hitboxHead:GetClosestPointOnSurface(hitboxHead.Position + aimOffset)
+local objectPoint = hitboxHead.CFrame:PointToObjectSpace(surfacePoint)
+if typeof(objectPoint) == "Vector3" then
+if objectPoint.Magnitude < 0.00001 then
+objectPoint = Vector3.new(0, -math.max(hitboxHead.Size.Y * 0.45, 0.05), 0)
+end
+hitPointData = cframeCodec.encode(CFrame.new(objectPoint))
+end
+end)
 local n
 
 if flag19 then
@@ -70813,7 +70994,39 @@ local v121 = (flag19 and { tbl18 } or { tbl20 })[1]
 local v122 = (flag19 and { tbl19 } or { tbl21 })[v86[63]]
 
 return n, function()
-arg4:ShootEncoded(v121, v122, hitboxHead, tbl22)
+local before = arg4.ShotRequestCount or 0
+local fired, fireError = pcall(function()
+arg4:ShootEncoded(v121, v122, hitboxHead, hitPointData)
+end)
+if not fired then
+pcall(warn, "[KHI Ragebot Error] " .. tostring(fireError))
+error(fireError, 0)
+end
+local now2 = os.clock()
+if now2 - lastShotDebugAt >= 1.25 then
+lastShotDebugAt = now2
+local targetName = "unknown"
+pcall(function()
+local player = arg3.FighterState and arg3.FighterState.Player
+if player ~= nil then
+ targetName = tostring(player.DisplayName or player.Name)
+else
+ local model = hitboxHead:FindFirstAncestorOfClass("Model")
+ if model ~= nil then targetName = tostring(model.Name) end
+end
+end)
+local localPosition = arg5 and arg5.Position or Vector3.zero
+local targetPosition = hitboxHead.Position
+local distance = (targetPosition - localPosition).Magnitude
+local objectOffset = "unknown"
+pcall(function()
+local decoded = cframeCodec.decode(hitPointData)
+if decoded ~= nil then
+objectOffset = tostring(decoded.Position)
+end
+end)
+pcall(warn, "[KHI Ragebot Debug] target=" .. targetName .. " weapon=" .. tostring(arg4.Name) .. " distance=" .. string.format("%.2f", distance) .. " raycast=" .. tostring(arg4.IsRaycast) .. " requests=" .. tostring(before) .. "->" .. tostring(arg4.ShotRequestCount) .. " local=" .. tostring(localPosition) .. " targetPos=" .. tostring(targetPosition) .. " hitLocal=" .. objectOffset)
+end
 end
 end
 
@@ -75667,8 +75880,8 @@ K.startupThread = task.spawn(function()
 end)
 
 ]=====], state = "idle", errors = {} }
--- sleepy.gg | sleepy lifetime
--- Embedded ESP library; no runtime download required.
+ 
+ 
 local SLEEPY_ESP_SOURCE = [====[ if LPH_OBFUSCATED == nil then
     local assert = assert
     local type = type
@@ -77869,7 +78082,7 @@ if esp_spectate then
 end
 
 ]====]
--- Offline HTTP: reads local cached resources only; never invokes an HTTP API.
+ 
 local function sleepy_offline_http(_, url)
     if type(url) ~= "string" then error("[sleepy.gg] offline: invalid resource", 0) end
     if string.find(string.lower(url), "luraphsdk", 1, true) then return "" end
@@ -77886,13 +78099,13 @@ local function sleepy_offline_http(_, url)
     end
     error("[sleepy.gg] offline resource missing: " .. tostring(name), 0)
 end
--- sleepy.gg (Rivals) - Sleepy.gg Rivals readable build (drop sha256 f559b4c789645342), ported by tools/port_sleepy_rivals.py
--- The menu library is Sleepy's "Rivals UI Library.lua" (SleepyScriptsHolderAntiSkids/storage @ 7bdeb568, sha256 5c921535f73b23de),
--- embedded here (SLEEPY_UI_SOURCE) instead of fetched at run time, with the sleepy.gg's config auto save / auto load
--- ported into it (config_store, in its prelude). Remote script autoload is disabled.
--- Below the library is the drop itself; its only seams are marked [sleepy].
-local SLEEPY_UI_SOURCE = [=[-- sleepy.gg | sleepy lifetime
--- Offline HTTP: reads local cached resources only; never invokes an HTTP API.
+ 
+ 
+ 
+ 
+ 
+local SLEEPY_UI_SOURCE = [=[ 
+ 
 local function sleepy_offline_http(_, url)
     if type(url) ~= "string" then error("[sleepy.gg] offline: invalid resource", 0) end
     if string.find(string.lower(url), "luraphsdk", 1, true) then return "" end
@@ -78065,8 +78278,8 @@ getgenv().library = {
     current_open;
 }
 
--- [sleepy] no WhiteBeam.png: Sleepy's copy is a WebP named .png, which the check below refuses on every
--- start, and nothing uses it
+ 
+ 
 getgenv().Images = {"Character.png", "Rust.mp3", "TF2.mp3", "Quake.mp3", "Dyssodia.mp3", "Bubble.mp3", "MW2019.mp3", "Sparkle.mp3", "Impact.mp3", "ESP.png", "World.png", "Wrench.png", "Settings.png", "Node.png", "cursor.png", "Bullet.png", "Snapline.png", "Pistol.png", "folder.png", "UZI.png", "FieldOfView2.png", "Lock.png", "Aimlock.png", "Cash.png", "Wheatt.png", "Pickkaxe.png", "unlocked.png", "SleepyLogo.png", "SleepyLogoSH2.png"}
 
 for _, path in next, library.folders do
@@ -78395,23 +78608,23 @@ getgenv().persist_menu_bind = function(bind)
     end
 end
 
--- [sleepy] config auto save / auto load, ported from the sleepy.gg's Obsidian menu (Scripts\UISettings.lua and
--- Scripts\GameBootstrap.lua). Sleepy's auto load only armed when a config had been clicked in the list at the moment
--- the toggle went on, switched itself off on the next start when that never happened, and nothing was saved unless
--- save / overwrite was pressed. Now it works like the hub's menu:
---   * auto load and auto save are on by default and live in their own file (data/config_settings.json), with the
---     active config: the one auto load loads and auto save writes, which is the config last loaded or saved. With
---     none picked yet (most people: the old toggle kept switching itself off, so there is no autoload.cfg to carry
---     over) it is the config they used last (recent_configs.json, else their only one), and only with no config of
---     their own a "default" made from the default settings (the hub makes its config slots the same way).
---   * a change is written to the active config once it has settled (0.35 s, the hub's debounce; at most 5 s while
---     something keeps changing), never while a config is loading or in the second after it.
---   * loading something that is not a saved config (import, community config, panic, the staff-evade reset) pauses
---     auto save until a config is loaded or saved, so it never lands in the active config. Starting with auto load
---     off does the same: that session starts from the defaults, which must not overwrite the config either.
---   * the start-up task gives the menu 30 s to build; a script still waiting on the game's data past that loads before
---     every element exists. The settings of the late elements are applied when they appear, and a write keeps what
---     the file holds for settings this session does not have, so a slow start never wipes them.
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 getgenv().CONFIG_SETTINGS_PATH = library.directory .. "/data/config_settings.json"
 
 local config_store = {}; do
@@ -78422,8 +78635,8 @@ local config_store = {}; do
     local MAX_WAIT = 5
     local LOAD_TAIL = 1
 
-    -- chosen: the active config was picked by the user (save / overwrite / load, or the old autoload.cfg), not by
-    -- start-up, which may still swap an untouched "default" for a config of theirs
+     
+     
     local settings = {auto_load = true, auto_save = true, active = "", chosen = false}
     local synced = false
     local saved_sig, seen_sig, pending_since = nil, nil, nil
@@ -78458,7 +78671,7 @@ local config_store = {}; do
             if type(decoded.active) == "string" then settings.active = decoded.active end
             if type(decoded.chosen) == "boolean" then settings.chosen = decoded.chosen end
         else
-            -- first start of this build: the config the old auto load pointed at is the one that keeps loading
+             
             settings.active = (read_text(LEGACY_AUTOLOAD_PATH) or ""):match("^%s*(.-)%s*$")
             settings.chosen = settings.active ~= ""
         end
@@ -78503,8 +78716,8 @@ local config_store = {}; do
         return "{" .. table.concat(parts, ",") .. "}"
     end
 
-    -- what library:get_config() saves, with keybinds cut to key + mode: whether a bind is held or toggled on right
-    -- now is not a setting, so pressing one never causes a write
+     
+     
     local function signature()
         local armed = lib.armed or {}
         local parts = {}
@@ -78534,8 +78747,8 @@ local config_store = {}; do
         local path = lib:config_path(name)
         local previous = lib:find_config(name)
 
-        -- what the file holds for settings this session has no element for (not built yet, or not in this build)
-        -- stays: get_config only knows the elements that exist
+         
+         
         local saved = previous and decode(read_text(previous))
         local current = saved and decode(payload)
 
@@ -78556,7 +78769,7 @@ local config_store = {}; do
 
         if not pcall(writefile, path, payload) then return false end
 
-        -- the same as overwrite: an older .cfg copy of this config goes, the .txt holds it now
+         
         if previous and previous ~= path then
             pcall(delfile, previous)
         end
@@ -78564,7 +78777,7 @@ local config_store = {}; do
         return true, previous == nil
     end
 
-    -- the config the user had last (Sleepy's recent_configs.json, else their only config), not counting skip
+     
     local function last_used_config(skip)
         local listed, recent = pcall(lib.recent_configs, lib)
 
@@ -78595,7 +78808,7 @@ local config_store = {}; do
         return only
     end
 
-    -- a config that holds exactly the default settings: made by an earlier start and never changed since
+     
     local function untouched(name)
         local path = lib:find_config(name)
         local text = path and read_text(path)
@@ -78618,7 +78831,7 @@ local config_store = {}; do
         return true
     end
 
-    -- the menu shows this config now: it becomes the active one and auto save follows it
+     
     local function adopt(name, chosen)
         settings.active = name
         settings.chosen = chosen or settings.chosen
@@ -78632,7 +78845,7 @@ local config_store = {}; do
         refresh_label()
     end
 
-    -- save / overwrite / load in the menu: the user picked this config
+     
     function config_store.saved(name)
         if type(name) ~= "string" or name == "" then return end
 
@@ -78667,9 +78880,9 @@ local config_store = {}; do
         refresh_label()
     end
 
-    -- wraps library:load_config: no auto save while a config loads (it yields every 20 settings) or in the second
-    -- after, like the hub's with_config_load_suspended. What loaded is not the active config unless the caller says
-    -- so with config_store.loaded right after, so until then auto save pauses instead of writing it there.
+     
+     
+     
     function config_store.guard_load(load_config)
         return function(...)
             loading += 1
@@ -78708,8 +78921,8 @@ local config_store = {}; do
 
         if not payload then return false, "it could not be read" end
 
-        -- a config that is exactly the defaults is already applied, and loading the default config also resets the
-        -- cosmetics (the script's load_config wrapper treats that as panic)
+         
+         
         if payload ~= lib.default_config then
             local ok, err = pcall(lib.load_config, lib, payload)
 
@@ -78735,8 +78948,8 @@ local config_store = {}; do
         return true
     end
 
-    -- settings auto load could not apply because their element did not exist yet get it when it appears; once the
-    -- menu is complete what is left belongs to elements this build does not have
+     
+     
     local function apply_late()
         local applied = false
 
@@ -78809,15 +79022,15 @@ local config_store = {}; do
         end
     end
 
-    -- run by the library's start-up task once the menu is built: auto load the active config (or make it), then
-    -- keep it saved
+     
+     
     function config_store.startup()
         local name = settings.active
         local usable = name ~= "" and lib:find_config(name) ~= nil
 
-        -- no active config yet, or it is gone: the config the user had last. The same when the active one is a
-        -- "default" an earlier start made and nothing ever changed, while the user has a config of their own (the
-        -- first release of this build made one for everybody without an autoload.cfg, saved configs or not).
+         
+         
+         
         if not usable or (not settings.chosen and name == DEFAULT_NAME and untouched(name)) then
             local picked = last_used_config(DEFAULT_NAME) or (usable and name) or DEFAULT_NAME
 
@@ -78828,7 +79041,7 @@ local config_store = {}; do
         end
 
         if not lib:find_config(name) then
-            -- no config at all: make one from the default settings
+             
             if write_config(name) then
                 adopt(name, false)
                 pcall(lib.update_config_list, lib)
@@ -78850,21 +79063,21 @@ end
 
 getgenv().config_store = config_store
 
--- [sleepy] the menu's size and place. Sleepy draws the menu at a fixed 700 x 565 on every screen.
---   * PC: about half the height of a 1080p screen with 12-14 px text, smaller still on bigger screens ("it's very
---     small"). Now 100% fits it to the screen: two thirds of the screen height (1.2x in a maximised 1080p window),
---     never smaller than Sleepy's size unless the screen is. "menu size %" scales from there, so its 100 (the default,
---     and what a saved config holds unless it was changed) is the new size. The four popups (dropdown lists, color
---     pickers, keybind modes, element settings) sit outside the menu frame and stayed at Sleepy's size whatever "menu
---     size %" said; they scale with the menu now.
---   * phones: the mobile copy shrinks the menu to 50% around the top left corner of where the full size menu would
---     be centred, 58 px too high, which put about half of it above the top of a phone screen. Now it is fitted to the
---     screen (at most Sleepy's own size) and centred. Its "menu size %" starts at 50, which every phone's config
---     holds, so 50 is the fitted size there. Its popups stay at Sleepy's finger-sized 100%.
---   * both: the menu stays on the screen and follows the window / orientation (re-centred unless it was dragged).
---     Any size but 100% also cut off the last row of every section (see factor).
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 local menu_scale = {}; do
-    local REF_HEIGHT = 840 -- PC: the screen height at which 100% is Sleepy's own size (565 px is two thirds of it)
+    local REF_HEIGHT = 840  
     local MAX_BASE = 2
     local MARGIN = 32
     local TOUCH_MARGIN = 48
@@ -78872,8 +79085,8 @@ local menu_scale = {}; do
     local percent = 100
     local touch = false
     local main, scaler, design = nil, nil, nil
-    local placed = nil -- the Position given last: while the menu is still there, nobody dragged it
-    local popups = {} -- strong keys: a weak table can drop an Instance's entry while the Instance lives on
+    local placed = nil  
+    local popups = {}  
     local watching = nil
 
     local function viewport()
@@ -78906,11 +79119,11 @@ local menu_scale = {}; do
         local x, y
 
         if center or position == placed then
-            -- centred (also after a window resize or a phone turning, unless the menu was dragged somewhere). Sleepy
-            -- centres it with an AbsolutePosition that leaves out the top bar inset, so it sat 58 px high
+             
+             
             x, y = (screen.X - width) / 2, (screen.Y - height) / 2
         else
-            -- a dragged menu keeps its centre where it was
+             
             x = position.X.Offset + size.X.Offset * (old - scale) / 2
             y = position.Y.Offset + size.Y.Offset * (old - scale) / 2
         end
@@ -78934,7 +79147,7 @@ local menu_scale = {}; do
         apply()
     end
 
-    -- the window (PC or mobile copy), right after it made its UIScale
+     
     function menu_scale.attach(frame, object, is_touch)
         main, scaler, touch = frame, object, is_touch == true
         percent = touch and 50 or 100
@@ -78945,19 +79158,19 @@ local menu_scale = {}; do
         apply(true)
     end
 
-    -- the menu's scale, for layout code that mixes screen pixels (AbsoluteSize) with its own unscaled constants
+     
     function menu_scale.factor()
         return scaler and scaler.Scale or 1
     end
 
-    -- "menu size %"
+     
     function menu_scale.set_percent(value)
         percent = value
 
         apply()
     end
 
-    -- a popup made outside the menu frame follows the menu's scale (on PC: a phone keeps them finger-sized)
+     
     function menu_scale.popup(frame)
         if not scaler or touch then return end
 
@@ -78968,7 +79181,7 @@ local menu_scale = {}; do
         popups[object] = true
     end
 
-    -- a popup size worked out in screen pixels (AbsoluteSize, TextBounds) -> the popup's own Size
+     
     function menu_scale.unscale(frame, value)
         local object = frame:FindFirstChildOfClass("UIScale")
 
@@ -79609,13 +79822,13 @@ if Mobile ~= Enum.PreferredInput.Touch then
                         clamp(
                             start_size.X.Offset + (input.Position.X - start.X),
                             0,
-                            math.max(0, viewport_x - frame.AbsoluteSize.X) -- [sleepy] scaled size
+                            math.max(0, viewport_x - frame.AbsoluteSize.X)  
                         ),
                         0,
                         math.clamp(
                             start_size.Y.Offset + (input.Position.Y - start.Y),
                             0,
-                            math.max(0, viewport_y - frame.AbsoluteSize.Y) -- [sleepy] scaled size
+                            math.max(0, viewport_y - frame.AbsoluteSize.Y)  
                         )
                     )
 
@@ -79810,7 +80023,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
             end
         end
 
-        -- [sleepy] auto save stays out of every config load (config_store, in the prelude)
+         
         library.load_config = config_store.guard_load(library.load_config)
 
         local IMPORT_BYTE_LIMIT = 512 * 1024
@@ -79957,7 +80170,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
             library.default_config = library:get_config()
 
-            -- [sleepy] auto load the active config (or make it), then auto save it: config_store, in the prelude
+             
             config_store.startup()
 
             if getgenv().silent_load_active then
@@ -80457,7 +80670,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     Scale = 1;
                 });
 
-                menu_scale.attach(items[ "main" ], library.ui_scale) -- [sleepy] fit to the screen (menu_scale)
+                menu_scale.attach(items[ "main" ], library.ui_scale)  
 
                 library:create( "UICorner" , {
                     Parent = items[ "main" ];
@@ -81055,7 +81268,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     local pad = 7
 
                     for _ = 1, 8 do
-                        local available = holder.AbsoluteSize.X - 16 * menu_scale.factor() -- [sleepy] scaled
+                        local available = holder.AbsoluteSize.X - 16 * menu_scale.factor()  
 
                         if available <= 0 then
                             cfg.fitted = false
@@ -81336,7 +81549,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
                         fit_retry = 0
 
-                        items[ "outline" ]:SetAttribute("FitScale", ((cfg.active_layout or layout).AbsoluteContentSize.Y + 50 * menu_scale.factor()) / available) -- [sleepy] header at the menu's scale
+                        items[ "outline" ]:SetAttribute("FitScale", ((cfg.active_layout or layout).AbsoluteContentSize.Y + 50 * menu_scale.factor()) / available)  
 
                         local frames = {}
 
@@ -82519,7 +82732,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                         BackgroundColor3 = rgb(0, 0, 0);
                         ZIndex = 10;
                     });
-                    menu_scale.popup(items[ "dropdown_holder" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "dropdown_holder" ])  
 
                     items[ "outline" ] = library:create( "ScrollingFrame" , {
                         Parent = items[ "dropdown_holder" ];
@@ -82691,7 +82904,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     end
                 end
 
-                library:tween(holder, {Size = dim_offset(menu_scale.unscale(holder, width), menu_scale.unscale(holder, a))}) -- [sleepy]
+                library:tween(holder, {Size = dim_offset(menu_scale.unscale(holder, width), menu_scale.unscale(holder, a))})  
 
                 holder.Position = dim2(0, x, 0, anchor.AbsolutePosition.Y + 80)
 
@@ -83014,7 +83227,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
                         BackgroundColor3 = rgb(25, 25, 29)
                     });
-                    menu_scale.popup(items[ "colorpicker_holder" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "colorpicker_holder" ])  
 
                     items[ "colorpicker_fade" ] = library:create( "Frame" , {
                         Parent = items[ "colorpicker_holder" ];
@@ -83702,7 +83915,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                         AutomaticSize = Enum.AutomaticSize.X;
                         BackgroundColor3 = rgb(0, 0, 0)
                     });
-                    menu_scale.popup(items[ "dropdown" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "dropdown" ])  
 
                     items[ "inline" ] = library:create( "Frame" , {
                         Parent = items[ "dropdown" ];
@@ -83751,7 +83964,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                             BackgroundColor3 = rgb(255, 255, 255)
                         }); cfg.hold_instances[option] = name
 
-                        cfg.y_size += menu_scale.unscale(items[ "dropdown" ], name.AbsoluteSize.Y) -- [sleepy]
+                        cfg.y_size += menu_scale.unscale(items[ "dropdown" ], name.AbsoluteSize.Y)  
 
                         library:create( "UIPadding" , {
                             Parent = name;
@@ -83914,7 +84127,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     items[ "dropdown" ].Visible = true
                 end
 
-                library:tween(items[ "dropdown" ], {Size = dim_offset(menu_scale.unscale(items[ "dropdown" ], items[ "keybind_holder" ].AbsoluteSize.X), size)}) -- [sleepy]
+                library:tween(items[ "dropdown" ], {Size = dim_offset(menu_scale.unscale(items[ "dropdown" ], items[ "keybind_holder" ].AbsoluteSize.X), size)})  
 
                 items[ "dropdown" ].Position = dim_offset(items[ "keybind_holder" ].AbsolutePosition.X, items[ "keybind_holder" ].AbsolutePosition.Y + items[ "keybind_holder" ].AbsoluteSize.Y + 60)
 
@@ -84148,7 +84361,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     AutomaticSize = Enum.AutomaticSize.Y;
                     BackgroundColor3 = rgb(25, 25, 29)
                 });
-                menu_scale.popup(items[ "outline" ]) -- [sleepy] scales with the menu
+                menu_scale.popup(items[ "outline" ])  
 
                 items[ "inline" ] = library:create( "Frame" , {
                     Parent = items[ "outline" ];
@@ -84873,7 +85086,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                 end
             })
 
-            -- [sleepy] the active config and the hub menu's two switches (config_store, in the prelude)
+             
             config_store.attach_label(section:label({
                 name = "active config: none"
             }))
@@ -84912,7 +85125,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
             menu_section:textbox({name = "menu size %", flag = "menu_size", default = "100", placeholder = "100", callback = function(text)
                 local value = tonumber(text)
                 if not value or not library.ui_scale then return end
-                menu_scale.set_percent(math.clamp(value, 50, 150)) -- [sleepy] 100% = fitted to the screen
+                menu_scale.set_percent(math.clamp(value, 50, 150))  
             end})
 
             library.theme_pickers = library.theme_pickers or {}
@@ -85802,7 +86015,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
         end
 
-        -- [sleepy] auto save stays out of every config load (config_store, in the prelude)
+         
         library.load_config = config_store.guard_load(library.load_config)
 
         local IMPORT_BYTE_LIMIT = 512 * 1024
@@ -85949,7 +86162,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
             library.default_config = library:get_config()
 
-            -- [sleepy] auto load the active config (or make it), then auto save it: config_store, in the prelude
+             
             config_store.startup()
 
             if getgenv().silent_load_active then
@@ -86496,7 +86709,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     Scale = scale;
                 });
 
-                menu_scale.attach(items[ "main" ], library.ui_scale, true) -- [sleepy] fitted and centred (menu_scale)
+                menu_scale.attach(items[ "main" ], library.ui_scale, true)  
 
                 library:create( "UICorner" , {
                     Parent = items[ "main" ];
@@ -87080,7 +87293,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     local pad = 7
 
                     for _ = 1, 8 do
-                        local available = holder.AbsoluteSize.X - 16 * menu_scale.factor() -- [sleepy] scaled
+                        local available = holder.AbsoluteSize.X - 16 * menu_scale.factor()  
 
                         if available <= 0 then
                             cfg.fitted = false
@@ -87362,7 +87575,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
                         fit_retry = 0
 
-                        items[ "outline" ]:SetAttribute("FitScale", ((cfg.active_layout or layout).AbsoluteContentSize.Y + 50 * menu_scale.factor()) / available) -- [sleepy] header at the menu's scale
+                        items[ "outline" ]:SetAttribute("FitScale", ((cfg.active_layout or layout).AbsoluteContentSize.Y + 50 * menu_scale.factor()) / available)  
 
                         local frames = {}
 
@@ -88537,7 +88750,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                         BackgroundColor3 = rgb(0, 0, 0);
                         ZIndex = 10;
                     });
-                    menu_scale.popup(items[ "dropdown_holder" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "dropdown_holder" ])  
 
                     items[ "outline" ] = library:create( "ScrollingFrame" , {
                         Parent = items[ "dropdown_holder" ];
@@ -88713,7 +88926,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     end
                 end
 
-                library:tween(holder, {Size = dim_offset(menu_scale.unscale(holder, width), menu_scale.unscale(holder, a))}) -- [sleepy]
+                library:tween(holder, {Size = dim_offset(menu_scale.unscale(holder, width), menu_scale.unscale(holder, a))})  
 
                 holder.Position = dim2(0, x, 0, anchor.AbsolutePosition.Y + 80)
 
@@ -89035,7 +89248,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
 
                         BackgroundColor3 = rgb(25, 25, 29)
                     });
-                    menu_scale.popup(items[ "colorpicker_holder" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "colorpicker_holder" ])  
 
                     items[ "colorpicker_fade" ] = library:create( "Frame" , {
                         Parent = items[ "colorpicker_holder" ];
@@ -89726,7 +89939,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                         AutomaticSize = Enum.AutomaticSize.X;
                         BackgroundColor3 = rgb(0, 0, 0)
                     });
-                    menu_scale.popup(items[ "dropdown" ]) -- [sleepy] scales with the menu
+                    menu_scale.popup(items[ "dropdown" ])  
 
                     items[ "inline" ] = library:create( "Frame" , {
                         Parent = items[ "dropdown" ];
@@ -89775,7 +89988,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                             BackgroundColor3 = rgb(255, 255, 255)
                         }); cfg.hold_instances[option] = name
 
-                        cfg.y_size += menu_scale.unscale(items[ "dropdown" ], name.AbsoluteSize.Y) -- [sleepy]
+                        cfg.y_size += menu_scale.unscale(items[ "dropdown" ], name.AbsoluteSize.Y)  
 
                         library:create( "UIPadding" , {
                             Parent = name;
@@ -89938,7 +90151,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     items[ "dropdown" ].Visible = true
                 end
 
-                library:tween(items[ "dropdown" ], {Size = dim_offset(menu_scale.unscale(items[ "dropdown" ], items[ "keybind_holder" ].AbsoluteSize.X), size)}) -- [sleepy]
+                library:tween(items[ "dropdown" ], {Size = dim_offset(menu_scale.unscale(items[ "dropdown" ], items[ "keybind_holder" ].AbsoluteSize.X), size)})  
 
                 items[ "dropdown" ].Position = dim_offset(items[ "keybind_holder" ].AbsolutePosition.X, items[ "keybind_holder" ].AbsolutePosition.Y + items[ "keybind_holder" ].AbsoluteSize.Y + 60)
 
@@ -90170,7 +90383,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                     AutomaticSize = Enum.AutomaticSize.Y;
                     BackgroundColor3 = rgb(25, 25, 29)
                 });
-                menu_scale.popup(items[ "outline" ]) -- [sleepy] scales with the menu
+                menu_scale.popup(items[ "outline" ])  
 
                 library:create( "UIScale" , {
                     Parent = items[ "outline" ];
@@ -90884,7 +91097,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
                 end
             })
 
-            -- [sleepy] the active config and the hub menu's two switches (config_store, in the prelude)
+             
             config_store.attach_label(section:label({name = "active config: none"}))
 
             local startup_data = read_startup_data()
@@ -90922,7 +91135,7 @@ if Mobile ~= Enum.PreferredInput.Touch then
             menu_section:textbox({name = "menu size %", flag = "menu_size", default = "50", placeholder = "50", callback = function(text)
                 local value = tonumber(text)
                 if not value or not library.ui_scale then return end
-                menu_scale.set_percent(math.clamp(value, 25, 100)) -- [sleepy] 50% = fitted to the screen
+                menu_scale.set_percent(math.clamp(value, 25, 100))  
             end})
 
             library.theme_pickers = library.theme_pickers or {}
@@ -91316,22 +91529,22 @@ if Mobile ~= Enum.PreferredInput.Touch then
     return library
 ]=]
 local function SLEEPY_UI_GET() return SLEEPY_UI_SOURCE end
--- Sleepy.gg Rivals - READABLE build (2026-11-09, job DUMPS/Sleepy Hub/readable_full, steps R0-R6)
--- Made from sleepy_rivals_stripped.lua (md5 069feda8e9df2b301838fc326c66f8e9) and meant to run exactly like it:
---   R1 the VM's pc state machines -> if / while / for / break / continue      (gate R1 10/10)
---   R2 VM call shapes (table.pack / table.move / unpack / VM.vD drivers) -> plain calls and for loops (gate R2 8/8)
---   R3 VM registers -> locals, captured cells -> real upvalues              (gate R3 7/7)
---   R4 folds: guard clauses, dead stores, single-use temps, obj:method()    (gate R4 7/7)
---   R5 names from what values hold + `-- K[k] = value` notes for the constants table R[118] (gate R5 7/7)
--- Every gate: real Luau compile + the offline toggle harness (651 flags) equal to the stripped build.
--- What is still VM-shaped: R[k] registers left in the root main (Luau's 200-locals limit), R[118] = constants table,
--- CELL(R, k) / CLOSEK for 22 registers whose cells the decoder / closures write, loop_exit_N flags and
--- `repeat .. until true` blocks (break-out shapes), the NATIVE[] helpers with their lifter names (v1, arg1, up1 ..).
--- Sleepy.gg (Rivals) - readable rebuild of the current build (n3 lift, lift_n3/, ScriptVersion 0025), build 6a49d5d9068f
--- sources: lift_n3/readable (INDEX.md, FEATURES.md); differences: dist/REMOVED.md
--- Key-system layer removed (client, auth hosts, legacy key, fastload gate, kick, loader UI, heartbeat); hub code is untouched.
--- ===== runtime for the parts of the Luraph VM the lift keeps (see dist/REMOVED.md) =====
--- 200 entries, the hub constants table (VM[96] below)
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 local K118 = {
 	0,
 	0.25,
@@ -91536,7 +91749,7 @@ local K118 = {
 }
 local VM = setmetatable({
 	vD = function(W, H, F, P)
-		local Y = W[76] -- generic for driver (hub VM.vD)
+		local Y = W[76]  
 		Y()
 		for a, b in H, F, P do
 			Y(true, a, b)
@@ -91545,15 +91758,15 @@ local VM = setmetatable({
 	[76] = coroutine.yield,
 	[63] = function(f)
 		if newcclosure then
-			return newcclosure(f) -- ASSUMED: hook wrapper (n2 VM[68])
+			return newcclosure(f)  
 		end
 		return f
 	end,
 	[96] = function(...)
-		-- hub constants decoder (not lifted, n2 VM[57])
-		-- VM[96](R[9], K[2180], key bytes, 588) -> factory({CELL(R, 118)}) -> fn(): fills the root's R[118] = the hub's
-		-- constants table. Not lifted (stage-1 pool); the table is the live value (recovered/k118_live.txt,
-		-- read-only getgc grab 2026-11-06, getgenv().loaded == K118[85] == true)
+		 
+		 
+		 
+		 
 		return function(ups)
 			return function()
 				local c = ups[1]
@@ -91568,9 +91781,9 @@ local VM = setmetatable({
 	end,
 })
 local K = {}
--- captured registers (Luraph cells {[5] = k, [6] = R}): open while the creator's register k is that variable, closed by the VM
--- (`I[6] = I; I[4] = Z[k]; I[5] = 4`) when it goes out of scope; the lift emits that point as CLOSE(CELL(R, k))
--- one open cell per (register file, k), shared by every closure that captures it while it is open (the VM's open-upvalue cache T)
+ 
+ 
+ 
 local OPENCELLS = setmetatable({}, { __mode = "k" })
 local function CELL(R, k)
 	local o = OPENCELLS[R]
@@ -91596,9 +91809,9 @@ local function CLOSE(c)
 		o[k] = nil
 	end
 end
--- [fix 11-07] main reuses registers whose variables closures still hold; the lift lost most of the VM's scope CLOSEs.
--- CLOSEK(R, k) is put before every main-level write to such a register: closes the open cell (if any) so the closures
--- keep THEIR value (crosshair lines, hitmarker state, tracer pool, hook originals, vote / ban state ...).
+ 
+ 
+ 
 local function CLOSEK(R, k)
 	local o = OPENCELLS[R]
 	local x = o and o[k]
@@ -91609,8 +91822,8 @@ local function CLOSEK(R, k)
 		o[k] = nil
 	end
 end
--- ===== the lifted hub =====
--- linked lift of the Sleepy.gg Rivals hub (n3) from proto 6288 (951 protos available, 0 referenced but missing: []; 317 native makers)
+ 
+ 
 local NATIVE = {}
 NATIVE[1] = (function(vm, vm2, vm3, vm4)
 	return function(_, _2)
@@ -92454,7 +92667,7 @@ NATIVE[108] = (function(vm, vm2, vm3, vm4)
 			if not (v1._SetPOVState) then
 				return false
 			end
-			-- [fix 11-07] third person OFF always gives the camera back to the game (no character checks), so it can't stay stuck
+			 
 			if not up2.third_person_enabled then
 				set_identity(2)
 				pcall(up1.SetThirdPersonOverride, up1, nil)
@@ -96625,8 +96838,8 @@ NATIVE[7426] = (function(vm, vm2, vm3)
 			if getgenv().SilentAimInstalled then
 				return
 			end
-			-- [fix silent_aim] only remember "installed" once Gun.StartShooting was really hooked. Before: the flag was set first
-			-- and never cleared, so one failed install (error / Gun not ready) left silent aim dead for the whole session.
+			 
+			 
 			local now = os.clock()
 			if now < (rawget(up1, "_install_retry_at") or 0) then
 				return
@@ -98492,9 +98705,9 @@ NATIVE[12576] = (function(vm, vm2, vm3)
 			if silent_hook_state_b == silent_hook_state then
 				return
 			end
-			-- [fix silent_aim] this runs from the toggle callback (UI lib calls it unprotected) and first thing in the Heartbeat loop:
-			-- install / hook swap errors must not escape (they aborted the toggle half way and killed that frame's targeting), and the
-			-- state is committed only after the swap really happened, so a failed swap is retried instead of remembered as done
+			 
+			 
+			 
 			if silent_hook_state_b then
 				local install = getgenv().InstallSilentAim
 				if install then
@@ -99427,8 +99640,8 @@ NATIVE[14801] = (function(vm, vm2)
 			local part = up1[6][up1[5]] and up1[6][up1[5]].Entity and up1[6][up1[5]].Entity.RootPart
 			ragebot_fire_part = nil
 			silent_hook_sync()
-			-- [fix silent_aim] "visualize": the tracer redirect (install_visual_tracers, part of the original silent-aim install) is
-			-- hooked only once visualize is really on while silent aim is live, so nothing extra is hooked for players who never use it
+			 
+			 
 			if up3.silent_visualize and not visual_tracers_installed and silent_aim_live() then
 				pcall(install_visual_tracers)
 			end
@@ -99465,8 +99678,8 @@ NATIVE[14801] = (function(vm, vm2)
 			ragebot_scan_voided()
 			local origin, hit_part_b
 			if silent_target_wanted() then
-				-- [fix silent_aim] a target-pick error (enemy half spawned, missing humanoid/part) dropped the whole Heartbeat step
-				-- (TP V2 release, manipulation, ragebot); now it only clears the target for this frame
+				 
+				 
 				local ok, a, b = pcall(FOV1MainTarget.get_target)
 				if ok then
 					origin, hit_part_b = a, b
@@ -100538,20 +100751,20 @@ NATIVE[16362] = (function(vm, vm2, vm3, vm4, vm5)
 	end
 end)(nil, nil, nil)
 return (function(...)
-	local S1 = {} -- this function's 478 shared variables (Luau: max 200 locals)
+	local S1 = {}  
 	local R, U = {}, {}
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
-	-- (spilled to a table)
+	 
+	 
+	 
+	 
+	 
+	 
+	 
+	 
+	 
+	 
+	 
+	 
 	local vC, vG, vV, vW, vj, vq, vs = 3499524086, nil, 3730175847, 2771544630, 234518365, nil, nil
 	R[7] = table.pack(...)
 	local floor_b = math.floor
@@ -100652,11 +100865,11 @@ return (function(...)
 		end
 		CLOSEK(R, 12)
 		R[15] = R[8]
-		-- hub integrity parameters: the hub captures these registers as upvalues for its own anti-tamper checks.
-		-- They used to be derived from the auth server reply; now fixed values that satisfy every check site in the hub.
-		r115 = 6477 -- checks require 6467 <= R[115] <= 6487
-		r116 = 8238 -- checks require 8226 <= R[116] <= 8249
-		R[117] = true -- must be truthy (guard before the FOV circles)
+		 
+		 
+		r115 = 6477  
+		r116 = 8238  
+		R[117] = true  
 		fn_value_c = function(arg) return ((7 * arg) % 1000) + (arg * 3) end
 		fn_value_b = function(arg) return (3 * arg) % 10000 end
 		fn_value = function(arg) return (arg % 100) * (arg % 64) end
@@ -100688,7 +100901,7 @@ return (function(...)
 	R[6][6] = 148
 	R[6][1] = 6
 	R[3](R[4], floor_b, R[6], 588)({ CELL(R, 118) }, nil)()
-	-- A failed startup can leave the legacy loaded flag set without any menu.
+	 
 	if getgenv().loaded then
 		local lib = getgenv().library
 		local hasMenu = false
@@ -100712,7 +100925,7 @@ return (function(...)
 	end
 	sleepy_boot("initializing services")
 	R[3] = getgenv()
-	R[3].loaded = R[118][85] -- K[85] = true
+	R[3].loaded = R[118][85]  
 	R[3] = getgenv()
 	if not R[3] then
 		R[3] = math_floor_precision_b
@@ -100722,7 +100935,7 @@ return (function(...)
 	if R[3] == "table" then
 		local r18_13 = {}
 		CLOSEK(R, 12)
-		R[12] = R[118][71] -- K[71] = "setreadonly"
+		R[12] = R[118][71]  
 		R[4] = "hookfunction"
 		R[5] = "hookmetamethod"
 		R[6] = "getrawmetatable"
@@ -100777,7 +100990,7 @@ return (function(...)
 						setmetatable(get_service_ref, r6)
 					else
 					end
-					local fn_value = rawget(r6, c606[6][c606[5]][157]) -- K[157] = "__index"
+					local fn_value = rawget(r6, c606[6][c606[5]][157])  
 					local fn_value_b = rawset
 					fn_value_b(r6, "__index", function(...)
 						local arg2, arg
@@ -100818,7 +101031,7 @@ return (function(...)
 	set_identity(8)
 	R[3] = getgenv()
 	R[5] = {}
-	R[5].loaded = R[118][85] -- K[85] = true
+	R[5].loaded = R[118][85]  
 	R[5].startedAt = tick()
 	R[3].__RivalsMain = R[5]
 	R[3], R[4] = pcall((NATIVE[41]({})))
@@ -100843,13 +101056,13 @@ return (function(...)
 	R[7] = cloneref
 	R[6] = game.GetService
 	R[4] = game
-	R[5] = R[118][12] -- K[12] = "ReplicatedStorage"
+	R[5] = R[118][12]  
 	R[3] = table.pack(R[6](R[4], R[5]))
 	local r146 = R[7](unpack(R[3], 1, R[3].n))
 	R[7] = cloneref
 	R[6] = game.GetService
 	R[4] = game
-	R[5] = R[118][144] -- K[144] = "UserInputService"
+	R[5] = R[118][144]  
 	R[3] = table.pack(R[6](R[4], R[5]))
 	local user_input_service = R[7](unpack(R[3], 1, R[3].n))
 	R[7] = cloneref
@@ -100884,7 +101097,7 @@ return (function(...)
 	R[139] = R[3]
 	get_service = R[3].GetService
 	R[3] = get_service
-	R[140] = R[118][60] -- K[60] = "Players"
+	R[140] = R[118][60]  
 	get_service = R[3]
 	get_service = table.pack(get_service(R[139], R[140]))
 	R[3] = R[5](unpack(get_service, 1, get_service.n))
@@ -100902,7 +101115,7 @@ return (function(...)
 	R[139] = R[3]
 	get_service = R[3].GetService
 	R[3] = get_service
-	R[140] = R[118][12] -- K[12] = "ReplicatedStorage"
+	R[140] = R[118][12]  
 	get_service = R[3]
 	get_service = table.pack(get_service(R[139], R[140]))
 	R[3] = R[4](unpack(get_service, 1, get_service.n))
@@ -100912,7 +101125,7 @@ return (function(...)
 	R[139] = R[3]
 	get_service = R[3].GetService
 	R[3] = get_service
-	R[140] = R[118][144] -- K[144] = "UserInputService"
+	R[140] = R[118][144]  
 	get_service = R[3]
 	get_service = table.pack(get_service(R[139], R[140]))
 	UserInputService = R[4](unpack(get_service, 1, get_service.n))
@@ -101034,7 +101247,7 @@ return (function(...)
 						do return fn_value(unpack(list, 1, list.n)) end
 					end)
 				end
-			end -- K[1] = 0
+			end  
 			local fn_value_b = arg3
 			do
 				return function(...)
@@ -101078,25 +101291,25 @@ return (function(...)
 		R[3].Melody = "9046863579"
 		R[3].City = "238385471"
 		R[3]["Windy Day"] = "159798309"
-		R[3][R[118][79]] = R[118][162] -- K[79] = "Thunder"; K[162] = "9064263922"
+		R[3][R[118][79]] = R[118][162]  
 		R[3]["Forest Rain Night"] = "5356133579"
-		R[3][R[118][80]] = "9120018695" -- K[80] = "Light Rain Thunder"
+		R[3][R[118][80]] = "9120018695"  
 		R[3]["Rain 2"] = "9112858162"
 		AMBIENCE_SOUNDS = R[3]
 		R[3] = {}
-		R[6] = R[118][86] -- K[86] = "Melody"
+		R[6] = R[118][86]  
 		table.move({ "Rain", "Rain 2", R[6], "City", "Windy Day", "Thunder", "Forest Rain Night", "Light Rain Thunder" }, 1, 8, 1, R[3])
 		AMBIENCE_NAMES = R[3]
 		R[3] = {}
-		R[6] = R[118][176] -- K[176] = "HitboxHeadSmall"
-		R[10] = R[118][10] -- K[10] = "LowerTorso"
+		R[6] = R[118][176]  
+		R[10] = R[118][10]  
 		CLOSEK(R, 12)
-		R[12] = R[118][168] -- K[168] = "LeftUpperArm"
+		R[12] = R[118][168]  
 		CLOSEK(R, 13)
-		R[13] = R[118][32] -- K[32] = "LeftLowerArm"
-		R[15] = R[118][116] -- K[116] = "RightUpperArm"
-		R[17] = R[118][134] -- K[134] = "RightHand"
-		R[20] = R[118][127] -- K[127] = "LeftFoot"
+		R[13] = R[118][32]  
+		R[15] = R[118][116]  
+		R[17] = R[118][134]  
+		R[20] = R[118][127]  
 		R[4] = "HitboxHead"
 		R[5] = "HitboxBody"
 		R[7] = "HitboxBodySmall"
@@ -101131,8 +101344,8 @@ return (function(...)
 		RANDOM_HITPARTS = BODY_PART_OPTIONS
 		R[3] = {}
 		CLOSEK(R, 12)
-		R[12] = R[118][57] -- K[57] = "RightLowerLeg"
-		R[19] = R[118][116] -- K[116] = "RightUpperArm"
+		R[12] = R[118][57]  
+		R[19] = R[118][116]  
 		R[4] = "Head"
 		R[5] = "HumanoidRootPart"
 		R[6] = "UpperTorso"
@@ -101167,7 +101380,7 @@ return (function(...)
 		R[6] = setmetatable
 		R[4] = {}
 		R[5] = {}
-		R[5].__mode = R[118][178] -- K[178] = "k"
+		R[5].__mode = R[118][178]  
 		vm_chams_active = R[6](R[4], R[5])
 		vm_chams_model = math_floor_precision_b
 		vm_chams_style = math_floor_precision_b
@@ -101184,50 +101397,50 @@ return (function(...)
 		R[8] = {}
 		R[10] = {}
 		R[7] = Color3.fromRGB
-		R[4] = R[118][56] -- K[56] = 255
+		R[4] = R[118][56]  
 		R[10].color = R[7](R[4], 255, 255)
-		R[10].size = R[118][31] -- K[31] = 100
+		R[10].size = R[118][31]  
 		R[10].length = 25
 		R[10].thickness = 3
-		R[10].growth = R[118][143] -- K[143] = 150
-		R[10].duration = R[118][167] -- K[167] = 0.59999999999999998
+		R[10].growth = R[118][143]  
+		R[10].duration = R[118][167]  
 		R[8].Classic = R[10]
 		R[10] = {}
 		R[10].color = Color3.fromRGB(255, 255, 255)
 		R[10].size = 70
 		R[10].length = 18
 		R[10].thickness = 3
-		R[10].growth = R[118][113] -- K[113] = 130
+		R[10].growth = R[118][113]  
 		R[10].duration = 0.35
 		R[8].Crisp = R[10]
 		R[10] = {}
-		R[10].color = Color3.fromRGB(R[118][56], 255, 255) -- K[56] = 255
+		R[10].color = Color3.fromRGB(R[118][56], 255, 255)  
 		R[10].size = 120
 		R[10].length = 30
-		R[10].thickness = R[118][200] -- K[200] = 6
+		R[10].thickness = R[118][200]  
 		R[10].growth = 160
 		R[10].duration = 0.5
 		R[8].Bold = R[10]
 		R[10] = {}
-		R[10].color = Color3.fromRGB(0, R[118][56], 200) -- K[56] = 255
+		R[10].color = Color3.fromRGB(0, R[118][56], 200)  
 		R[10].size = 90
 		R[10].length = 22
-		R[10].thickness = R[118][38] -- K[38] = 4
+		R[10].thickness = R[118][38]  
 		R[10].growth = 220
-		R[10].duration = R[118][123] -- K[123] = 0.45000000000000001
+		R[10].duration = R[118][123]  
 		R[8].Pop = R[10]
 		R[10] = {}
 		R[7] = Color3.fromRGB
-		R[4] = R[118][56] -- K[56] = 255
+		R[4] = R[118][56]  
 		R[10].color = R[7](R[4], 60, 60)
 		R[10].size = 80
-		R[10].length = R[118][153] -- K[153] = 20
-		R[10].thickness = R[118][187] -- K[187] = 3
+		R[10].length = R[118][153]  
+		R[10].thickness = R[118][187]  
 		R[10].growth = 110
-		R[10].duration = R[118][2] -- K[2] = 0.25
+		R[10].duration = R[118][2]  
 		R[8].Snap = R[10]
 		R[10] = {}
-		R[10].color = Color3.fromRGB(255, 220, R[118][39]) -- K[39] = 90
+		R[10].color = Color3.fromRGB(255, 220, R[118][39])  
 		R[10].size = 110
 		R[10].length = 45
 		R[10].thickness = 3
@@ -101245,8 +101458,8 @@ return (function(...)
 		WORLD_MARKER_PRESETS = R[8]
 		WORLD_MARKER_NAME = "SleepyMarker"
 		WORLD_MARKER_PIXELS = 90
-		WORLD_MARKER_CENTRE = UDim2.fromScale(R[118][172], 0.5) -- K[172] = 0.5
-		R[3] = Vector2.new(0.5, R[118][172]) -- K[172] = 0.5
+		WORLD_MARKER_CENTRE = UDim2.fromScale(R[118][172], 0.5)  
+		R[3] = Vector2.new(0.5, R[118][172])  
 		WORLD_MARKER_ANCHOR = R[3]
 		HIT_NOTIFY_DEFAULT = "Hit {NAME} for {DMG} in the {PART}"
 		R[10] = {}
@@ -101254,22 +101467,22 @@ return (function(...)
 		table.move({ "sleepy.gg" }, 1, 1, 1, R[3])
 		R[10].custom = R[3]
 		R[3] = {}
-		R[4] = R[118][135] -- K[135] = "sleepy.gg"
-		R[5] = R[118][188] -- K[188] = "sleepy.gg on top"
+		R[4] = R[118][135]  
+		R[5] = R[118][188]  
 		table.move({ R[4], R[5], "get sleepy.gg", "running sleepy.gg" }, 1, 4, 1, R[3])
 		R[10].brand = R[3]
 		R[3] = {}
-		R[4] = R[118][177] -- K[177] = "gg"
-		R[9] = R[118][133] -- K[133] = "close one"
+		R[4] = R[118][177]  
+		R[9] = R[118][133]  
 		table.move({ R[4], "good game", "nice shot", "gl hf", "well played", R[9] }, 1, 6, 1, R[3])
 		R[10].gg = R[3]
 		R[3] = {}
-		R[5] = R[118][78] -- K[78] = "hello"
+		R[5] = R[118][78]  
 		table.move({ "hi", R[5], "hey", "yo", "sup" }, 1, 5, 1, R[3])
 		R[10].greet = R[3]
 		CHAT_SPAM_PACKS = R[10]
 		R[3] = {}
-		R[5] = R[118][170] -- K[170] = "brand"
+		R[5] = R[118][170]  
 		table.move({ "custom", R[5], "gg", "greet" }, 1, 4, 1, R[3])
 		CHAT_SPAM_PACK_ORDER = R[3]
 		chat_pack_names = function(...)
@@ -101357,31 +101570,31 @@ return (function(...)
 		end
 		ANTIAIM_TAU = 6.283185307179586
 		ANTIAIM_HIDE_PITCH = 1.5707963267948966
-		ANTIAIM_KNIFE_PAUSE = R[118][97] -- K[97] = 0.34999999999999998
+		ANTIAIM_KNIFE_PAUSE = R[118][97]  
 		antiaim_pause_until = 0
 		ANTIAIM_BLOCK = utf8.char(1800) .. utf8.char(1800)
 		R[3] = {}
 		R[5] = {}
 		R[5].yaw = "Backwards"
 		R[5].pitch = "Down"
-		R[5].yaw_angle = R[118][81] -- K[81] = 180
+		R[5].yaw_angle = R[118][81]  
 		R[5].pitch_angle = 89
-		R[5].speed = R[118][31] -- K[31] = 100
+		R[5].speed = R[118][31]  
 		R[5].hide = false
 		R[3].Backwards = R[5]
 		R[5] = {}
 		R[5].yaw = "Left"
 		R[5].pitch = "None"
 		R[5].yaw_angle = 90
-		R[5].pitch_angle = R[118][29] -- K[29] = 89
+		R[5].pitch_angle = R[118][29]  
 		R[5].speed = 100
 		R[5].hide = false
 		R[3].Sideways = R[5]
 		R[5] = {}
 		R[5].yaw = "Spin"
-		R[5].pitch = R[118][53] -- K[53] = "Down"
-		R[5].yaw_angle = R[118][81] -- K[81] = 180
-		R[5].pitch_angle = R[118][29] -- K[29] = 89
+		R[5].pitch = R[118][53]  
+		R[5].yaw_angle = R[118][81]  
+		R[5].pitch_angle = R[118][29]  
 		R[5].speed = 220
 		R[5].hide = false
 		R[3].Spin = R[5]
@@ -101394,24 +101607,24 @@ return (function(...)
 		R[5].hide = false
 		R[3].Jitter = R[5]
 		R[5] = {}
-		R[5].yaw = R[118][184] -- K[184] = "Sway"
-		R[5].pitch = R[118][53] -- K[53] = "Down"
+		R[5].yaw = R[118][184]  
+		R[5].pitch = R[118][53]  
 		R[5].yaw_angle = 120
 		R[5].pitch_angle = 89
 		R[5].speed = 140
-		R[5].hide = R[118][13] -- K[13] = false
+		R[5].hide = R[118][13]  
 		R[3].Sway = R[5]
 		R[5] = {}
 		R[5].yaw = "Random"
 		R[5].pitch = "Up & Down"
-		R[5].yaw_angle = R[118][81] -- K[81] = 180
+		R[5].yaw_angle = R[118][81]  
 		R[5].pitch_angle = 89
 		R[5].speed = 400
-		R[7] = R[118][85] -- K[85] = true
+		R[7] = R[118][85]  
 		R[5].hide = R[7]
 		R[3].Chaos = R[5]
 		R[5] = {}
-		R[5].yaw = R[118][47] -- K[47] = "Block"
+		R[5].yaw = R[118][47]  
 		R[5].pitch = "None"
 		R[5].yaw_angle = 180
 		R[5].pitch_angle = 90
@@ -101419,12 +101632,12 @@ return (function(...)
 		R[5].hide = false
 		R[3].Block = R[5]
 		R[5] = {}
-		R[5].yaw = R[118][89] -- K[89] = "None"
+		R[5].yaw = R[118][89]  
 		R[5].pitch = "None"
 		R[5].yaw_angle = 180
 		R[5].pitch_angle = 90
-		R[5].speed = R[118][31] -- K[31] = 100
-		R[5].hide = R[118][13] -- K[13] = false
+		R[5].speed = R[118][31]  
+		R[5].hide = R[118][13]  
 		R[3].None = R[5]
 		ANTIAIM_PRESETS = R[3]
 		R[3] = {}
@@ -101461,13 +101674,13 @@ return (function(...)
 		R[7]["Gotham Black"] = Enum.Font.GothamBlack
 		R[7].Ubuntu = Enum.Font.Ubuntu
 		R[6] = font_enum
-		R[4] = R[118][76] -- K[76] = "Michroma"
+		R[4] = R[118][76]  
 		R[7].Michroma = R[6](R[4], Enum.Font.SciFi)
 		R[7].Oswald = Enum.Font.Oswald
 		R[7].Fantasy = Enum.Font.Fantasy
 		DISPLAY_FONTS = R[7]
 		R[3] = {}
-		R[9] = R[118][96] -- K[96] = "Gotham Black"
+		R[9] = R[118][96]  
 		R[4] = "Code"
 		R[5] = "Arcade"
 		R[6] = "SciFi"
@@ -101491,29 +101704,29 @@ return (function(...)
 		vV = R[1]
 		R[5].taper = 1
 		R[5].texture = true
-		R[5].texture_length = R[118][68] -- K[68] = 1
+		R[5].texture_length = R[118][68]  
 		R[5].animated = false
 		R[5].curve = 0
 		R[5].segments = 1
 		R[3].Beam = R[5]
 		R[5] = {}
 		R[5].width = 1
-		R[5].taper = R[118][68] -- K[68] = 1
+		R[5].taper = R[118][68]  
 		R[5].texture = true
 		R[5].texture_length = 1
 		R[5].animated = true
 		R[5].curve = 0
 		R[5].segments = 1
-		R[5].speed_div = R[118][153] -- K[153] = 20
+		R[5].speed_div = R[118][153]  
 		R[3].Lightning = R[5]
 		R[5] = {}
-		R[5].width = R[118][25] -- K[25] = 0.14999999999999999
+		R[5].width = R[118][25]  
 		R[5].taper = 1
 		R[5].texture = false
 		R[5].texture_length = 1
 		R[5].animated = false
-		R[5].curve = R[118][1] -- K[1] = 0
-		R[5].segments = R[118][68] -- K[68] = 1
+		R[5].curve = R[118][1]  
+		R[5].segments = R[118][68]  
 		R[3].Laser = R[5]
 		R[5] = {}
 		R[5].width = 1.2
@@ -101525,27 +101738,27 @@ return (function(...)
 		R[5].segments = 1
 		R[3].Tapered = R[5]
 		R[5] = {}
-		R[5].width = R[118][68] -- K[68] = 1
+		R[5].width = R[118][68]  
 		R[5].taper = 1
 		R[5].texture = true
 		R[5].texture_length = 4
-		R[5].animated = R[118][85] -- K[85] = true
+		R[5].animated = R[118][85]  
 		R[5].curve = 0
-		R[5].segments = R[118][68] -- K[68] = 1
+		R[5].segments = R[118][68]  
 		R[3].Pulse = R[5]
 		R[5] = {}
-		R[5].width = R[118][192] -- K[192] = 0.80000000000000004
+		R[5].width = R[118][192]  
 		R[5].taper = 1
 		R[5].texture = true
-		R[5].texture_length = R[118][40] -- K[40] = 2
-		R[5].animated = R[118][85] -- K[85] = true
-		R[5].curve = R[118][99] -- K[99] = 12
+		R[5].texture_length = R[118][40]  
+		R[5].animated = R[118][85]  
+		R[5].curve = R[118][99]  
 		R[5].segments = 24
 		R[3].Wave = R[5]
 		R[5] = {}
-		R[5].width = R[118][167] -- K[167] = 0.59999999999999998
+		R[5].width = R[118][167]  
 		R[5].taper = 1
-		R[5].texture = R[118][85] -- K[85] = true
+		R[5].texture = R[118][85]  
 		R[5].texture_length = 4
 		R[5].animated = true
 		R[5].curve = 0
@@ -101553,24 +101766,24 @@ return (function(...)
 		R[5].texture_id = "rbxassetid://6419989824"
 		R[3].Trail = R[5]
 		R[5] = {}
-		R[5].width = R[118][167] -- K[167] = 0.59999999999999998
+		R[5].width = R[118][167]  
 		R[5].taper = 1
 		R[5].texture = true
-		R[5].texture_length = R[118][38] -- K[38] = 4
+		R[5].texture_length = R[118][38]  
 		R[5].animated = true
-		R[5].curve = R[118][1] -- K[1] = 0
+		R[5].curve = R[118][1]  
 		R[5].segments = 1
 		R[5].texture_id = "rbxassetid://1274380363"
 		R[3].Zigzag = R[5]
 		R[5] = {}
-		R[5].width = R[118][68] -- K[68] = 1
-		R[5].taper = R[118][68] -- K[68] = 1
+		R[5].width = R[118][68]  
+		R[5].taper = R[118][68]  
 		R[5].texture = false
 		R[5].texture_length = 1
-		R[5].animated = R[118][13] -- K[13] = false
-		R[5].curve = R[118][1] -- K[1] = 0
+		R[5].animated = R[118][13]  
+		R[5].curve = R[118][1]  
 		R[5].segments = 1
-		R[5].drawing = R[118][85] -- K[85] = true
+		R[5].drawing = R[118][85]  
 		R[3].Drawing = R[5]
 		TRACER_STYLES = R[3]
 		rage_equip_next = 0
@@ -101590,8 +101803,8 @@ return (function(...)
 		local c1500 = CELL(R, 118)
 		sleepy_abort = function(...)
 			sleepy_boot("startup aborted: " .. tostring((...)))
-			getgenv().loaded = c1500[6][c1500[5]][13] -- K[13] = false
-			error(("[Sleepy.gg] load aborted, could not resolve " .. (tostring((...)))), c1500[6][c1500[5]][1]) -- K[1] = 0
+			getgenv().loaded = c1500[6][c1500[5]][13]  
+			error(("[Sleepy.gg] load aborted, could not resolve " .. (tostring((...)))), c1500[6][c1500[5]][1])  
 		end
 		await_child = function(...)
 			local R_1 = {}
@@ -101640,7 +101853,7 @@ return (function(...)
 			if result then
 				do return result end
 			end
-			-- [fix p3 G27] n2 46830: not found yet -> poll until it appears or the timeout (default 20 s) runs out, then return it / nil
+			 
 			local deadline = os.clock() + (tonumber(arg) or 20)
 			while not result and os.clock() <= deadline do
 				task.wait()
@@ -101666,7 +101879,7 @@ return (function(...)
 				descendant = await_child(r6_5, r7_3, r9_3)
 			end
 			local kind = typeof(descendant)
-			local r7_2 = c1502[6][c1502[5]][191] -- K[191] = "Instance"
+			local r7_2 = c1502[6][c1502[5]][191]  
 			local r14
 			if kind ~= r7_2 then
 				do return r14 end
@@ -101720,7 +101933,7 @@ return (function(...)
 		R[232] = table.pack(R[232](R[233], "Players"))
 		LocalPlayer = R[6](unpack(R[232], 1, R[232].n)).LocalPlayer
 	end
-	R[3] = await_module(R[101], "LoadingScreen", R[118][85], 30) -- K[85] = true
+	R[3] = await_module(R[101], "LoadingScreen", R[118][85], 30)  
 	R[4] = type(R[3])
 	if R[4] == "table" then
 		R[4] = typeof(R[3].LoadingScreen)
@@ -101745,9 +101958,9 @@ return (function(...)
 		end
 	end
 	sleepy_boot("loading embedded menu")
-	set_identity(R[118][118]) -- K[118] = 8
+	set_identity(R[118][118])  
 	R[3] = pcall
-	R[4] = SLEEPY_UI_GET -- [sleepy] the menu library embedded at the top of this file, not Sleepy's GitHub copy
+	R[4] = SLEEPY_UI_GET  
 	get_service = R[4]
 	R[137], get_service = R[3](get_service, game, "https://raw.githubusercontent.com/SleepyScriptsHolderAntiSkids/storage/refs/heads/main/Rivals%20UI%20Library.lua")
 	R[8] = get_service
@@ -101757,7 +101970,7 @@ return (function(...)
 		if R[3] == "string" then
 			R[3] = #R[8]
 			if R[3] ~= 0 then
-				R[137], R[138] = loadstring(R[8], "=sleepy.ui") -- [sleepy] named, so its errors reach the error log
+				R[137], R[138] = loadstring(R[8], "=sleepy.ui")  
 				R[3] = R[137]
 				if not R[3] then
 					warn("[Sleepy.gg] UI library SYNTAX error: " .. tostring(R[138]))
@@ -101791,7 +102004,7 @@ return (function(...)
 						flags_b = r213.flags
 						R[7] = Color3.fromRGB
 						tracer = R[7](0, 162, 255)
-						R[104] = Color3.fromRGB(R[118][81], 180, R[118][81]) -- K[81] = 180
+						R[104] = Color3.fromRGB(R[118][81], 180, R[118][81])  
 						character_ready_callbacks = {}
 						character_entity = math_floor_precision_b
 						character_model = function(...)
@@ -101853,8 +102066,8 @@ return (function(...)
 							do return end
 						end
 						bind_character_entity = function(...)
-							-- [fix G03] n2 33984: entity not in world yet -> fire on EnteredWorld (both branches were junk, so
-							-- character_entity / the local ClientFighter cell kept the old fighter after such a respawn)
+							 
+							 
 							local arg = ...
 							if not arg then
 								do return end
@@ -101875,13 +102088,13 @@ return (function(...)
 						on_character_ready = function(...)
 							local R_1 = {}
 							local r11 = ...
-							character_ready_callbacks[#character_ready_callbacks + c1415[6][c1415[5]][68]] = r11 -- K[68] = 1
+							character_ready_callbacks[#character_ready_callbacks + c1415[6][c1415[5]][68]] = r11  
 							if character_is_ready() then
 								task.spawn(r11, character_entity, character_entity.Model)
 							end
 						end
 						R[3] = LocalPlayer
-						R[139], r140_4 = pcall(require, (R[3].FindFirstChild(R[3], R[118][160], true))) -- K[160] = "FighterController"
+						R[139], r140_4 = pcall(require, (R[3].FindFirstChild(R[3], R[118][160], true)))  
 					end
 					if R[139] then
 						R[3] = r140_4
@@ -101899,7 +102112,7 @@ return (function(...)
 										do return end
 									end
 									if not (4236 < (fn_value_c(1384))) then
-										-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+										 
 										do return end
 									end
 									result.EntityAdded:Connect(bind_character_entity)
@@ -101933,7 +102146,7 @@ return (function(...)
 					end
 					R[3] = LocalPlayer.Character
 					if not R[3] then
-						R[3] = os.clock() + R[118][153] -- K[153] = 20
+						R[3] = os.clock() + R[118][153]  
 						while true do
 							task.wait()
 							R[4] = LocalPlayer.Character
@@ -101969,7 +102182,7 @@ return (function(...)
 						R[3] = pcall
 						local c70 = CELL(R, 118)
 						R[4] = function(...)
-							local service = table.pack(game:GetService(c70[6][c70[5]][101])) -- K[101] = "AssetService"
+							local service = table.pack(game:GetService(c70[6][c70[5]][101]))  
 							do return cloneref(unpack(service, 1, service.n)) end
 						end
 						R[5] = table.pack(R[3](R[4]))
@@ -101983,17 +102196,17 @@ return (function(...)
 						R[126] = workspace.CurrentCamera
 						current_camera = workspace.CurrentCamera
 						terrain = workspace.Terrain
-						R[129] = table.create(R[118][40]) -- K[40] = 2
+						R[129] = table.create(R[118][40])  
 						RANDOM_HITPART_OPTION = "randomize hitpart"
 						ANTI_KATANA_OPTION = "anti katana"
 						ANTI_SHIELD_OPTION = "anti shield"
-						RANDOM_OFFSETS_OPTION = R[118][62] -- K[62] = "random offsets tp v2"
+						RANDOM_OFFSETS_OPTION = R[118][62]  
 						TRIGGER_NO_DELAY_OPTION = "no delay between targets"
 						local c71 = CELL(R, 118)
 						dropdown_has = function(...)
 							local arg, list
 							list, arg = ...
-							local flag = (type(list)) == c71[6][c71[5]][193] -- K[193] = "table"
+							local flag = (type(list)) == c71[6][c71[5]][193]  
 							if flag then
 								local value
 								flag = (table.find(list, arg)) ~= value
@@ -102007,20 +102220,20 @@ return (function(...)
 						R[3] = {}
 						R[3].Dyssodia = GetImage("Dyssodia.mp3")
 						R[3].Rust = GetImage("Rust.mp3")
-						R[3][R[118][121]] = GetImage("TF2.mp3") -- K[121] = "TF2"
-						R[3][R[118][90]] = GetImage("Quake.mp3") -- K[90] = "Quake"
+						R[3][R[118][121]] = GetImage("TF2.mp3")  
+						R[3][R[118][90]] = GetImage("Quake.mp3")  
 						R[3].Bubble = GetImage("Bubble.mp3")
 						R[3].MW2019 = GetImage("MW2019.mp3")
 						R[3].Sparkle = GetImage("Sparkle.mp3")
 						R[3].Impact = GetImage("Impact.mp3")
-						R[3][R[118][175]] = "rbxassetid://1053296915" -- K[175] = "BowHit"
+						R[3][R[118][175]] = "rbxassetid://1053296915"  
 						R[3].CSGO = "rbxassetid://5764885315"
 						R[3].Click = "rbxassetid://1347140027"
 						R[3].Damage = "rbxassetid://8587183599"
 						R[3].Explosion = "rbxassetid://90854697257230"
-						R[4] = R[118][165] -- K[165] = "Gamesense"
+						R[4] = R[118][165]  
 						R[3][R[4]] = "rbxassetid://4817809188"
-						R[3][R[118][45]] = "rbxassetid://1129547534" -- K[45] = "Hitmarker"
+						R[3][R[118][45]] = "rbxassetid://1129547534"  
 						R[3].Hover = "rbxassetid://6333717580"
 						R[3].Ice = "rbxassetid://268934012"
 						R[3].Minecraft = "rbxassetid://4018616850"
@@ -102047,13 +102260,13 @@ return (function(...)
 											if not (parent) then
 												cloneref2 = cloneref
 												game_ = game
-												service = table.pack(game_:GetService(c72[6][c72[5]][67])) -- K[67] = "CoreGui"
+												service = table.pack(game_:GetService(c72[6][c72[5]][67]))  
 												parent = cloneref2(unpack(service, 1, service.n))
 											end
 										else
 											cloneref2 = cloneref
 											game_ = game
-											service = table.pack(game_:GetService(c72[6][c72[5]][67])) -- K[67] = "CoreGui"
+											service = table.pack(game_:GetService(c72[6][c72[5]][67]))  
 											parent = cloneref2(unpack(service, 1, service.n))
 										end
 										instance_b.Parent = parent
@@ -102077,13 +102290,13 @@ return (function(...)
 										if not (parent) then
 											cloneref2 = cloneref
 											game_ = game
-											service = table.pack(game_:GetService(c72[6][c72[5]][67])) -- K[67] = "CoreGui"
+											service = table.pack(game_:GetService(c72[6][c72[5]][67]))  
 											parent = cloneref2(unpack(service, 1, service.n))
 										end
 									else
 										cloneref2 = cloneref
 										game_ = game
-										service = table.pack(game_:GetService(c72[6][c72[5]][67])) -- K[67] = "CoreGui"
+										service = table.pack(game_:GetService(c72[6][c72[5]][67]))  
 										parent = cloneref2(unpack(service, 1, service.n))
 									end
 									instance_c.Parent = parent
@@ -102096,8 +102309,8 @@ return (function(...)
 								end
 								sleepy_sound_host = instance
 							end
-							-- [fix 11-08 sound_indicators] a Sound only plays inside the DataModel: if the gethui() container is not under game,
-							-- move the host to the hub's own fallback parent (workspace) so every hub sound (hit / shoot / events / previews) is audible
+							 
+							 
 							pcall(function(...)
 								if instance and not instance:IsDescendantOf(game) then
 									instance.Parent = workspace
@@ -102114,8 +102327,8 @@ return (function(...)
 						fn_value_f = NATIVE[116]({ find_first_child, is_a, get_children })
 						R[5] = LocalPlayer
 						instance_b = R[5].WaitForChild(R[5], "PlayerScripts")
-						child_b = await_child(instance_b, R[118][66], 30) -- K[66] = "Controllers"
-						fighter_controller_b = need_module(local_player, "FighterController", R[118][85]) -- K[85] = true
+						child_b = await_child(instance_b, R[118][66], 30)  
+						fighter_controller_b = need_module(local_player, "FighterController", R[118][85])  
 						r135 = fighter_controller_b
 						local_fighter = fighter_controller_b.LocalFighter
 					end
@@ -102161,7 +102374,7 @@ return (function(...)
 					item_library = need_module(r146, "ItemLibrary", true)
 					client_entity = require(LocalPlayer.PlayerScripts.Modules.ClientReplicatedClasses.ClientEntity)
 					client_item = need_module(instance_b, "ClientItem", true)
-					client_view_model = need_module(local_player, "ClientViewModel", R[118][85]) -- K[85] = true
+					client_view_model = need_module(local_player, "ClientViewModel", R[118][85])  
 					R[3] = require
 					R[4] = instance_b.Modules.ClientReplicatedClasses.ClientFighter.ClientItem.ItemInterface.Mouse
 					r140 = R[3](R[4].MouseCrosshair)
@@ -102172,17 +102385,17 @@ return (function(...)
 					duel_library = need_module(r146, "DuelLibrary", true)
 					SHOOT_SOUND_BANK = math_floor_precision_b
 					R[3] = {}
-					R[4] = R[118][102] -- K[102] = "Custom"
+					R[4] = R[118][102]  
 					table.move({ R[4] }, 1, 1, 1, R[3])
 					SHOOT_SOUND_NAMES = R[3]
 					R[3] = {}
-					R[3][R[118][125]] = "rbxassetid://801142899" -- K[125] = "AK47"
+					R[3][R[118][125]] = "rbxassetid://801142899"  
 					R[3].Bow = "rbxassetid://3442683707"
 					R[3].Crossbow = "rbxassetid://8616930816"
 					R[3].G36c = "rbxassetid://4759267374"
 					R[3].M249 = "rbxassetid://2934844996"
 					R[3].MP40 = "rbxassetid://103807799095792"
-					R[3][R[118][77]] = "rbxassetid://2605256561" -- K[77] = "PlasmaMachine"
+					R[3][R[118][77]] = "rbxassetid://2605256561"  
 					R[3].PlasmaPistol = "rbxassetid://5312934759"
 					R[3].PlasmaShotgun = "rbxassetid://2605233927"
 					EXTRA_SHOOT_SOUNDS = R[3]
@@ -102192,7 +102405,7 @@ return (function(...)
 				end
 				if R[3] then
 					R[3] = type(modules)
-					R[5] = R[118][193] -- K[193] = "table"
+					R[5] = R[118][193]  
 					if R[3] == R[5] then
 						R[3] = type(modules.ViewModelSounds)
 						if R[3] == "table" then
@@ -102231,7 +102444,7 @@ return (function(...)
 					R[14] = item_d
 					R[3] = yaw_type[R[14]]
 					if not R[3] then
-						R[3] = R[118][85] -- K[85] = true
+						R[3] = R[118][85]  
 						yaw_type[R[14]] = R[3]
 						table.insert(SHOOT_SOUND_NAMES, R[14])
 					end
@@ -102250,7 +102463,7 @@ return (function(...)
 					do return (arg < arg2) end
 				end
 				R[3](modules, yaw_type)
-				local r145 = need_module(r146, R[118][22], true) -- K[22] = "Utility"
+				local r145 = need_module(r146, R[118][22], true)  
 				modules = local_player
 				yaw_type = "DuelController"
 				R[15] = need_module(modules, yaw_type, true)
@@ -102271,11 +102484,11 @@ return (function(...)
 				rs_modules = R[7](modules, yaw_type, 30)
 				R[11] = need_module
 				modules = rs_modules
-				yaw_type = R[118][126] -- K[126] = "EnumLibrary"
+				yaw_type = R[118][126]  
 				R[16] = R[11](modules, yaw_type, false, 30)
 				R[11] = need_module
 				modules = rs_modules
-				R[6] = R[118][13] -- K[13] = false
+				R[6] = R[118][13]  
 				yaw_type = "CosmeticLibrary"
 				local r111 = R[11](modules, yaw_type, R[6], 30)
 				R[11] = need_module
@@ -102287,7 +102500,7 @@ return (function(...)
 				local r244 = R[13]
 				getgenv().PitchType = "Up & Down"
 				R[3] = getgenv()
-				yaw_type = R[118][104] -- K[104] = "Backwards"
+				yaw_type = R[118][104]  
 				R[3].YawType = yaw_type
 				local r112 = {}
 				r112.bodybuilder = "http://www.roblox.com/asset/?id=10713990381"
@@ -102295,11 +102508,11 @@ return (function(...)
 				r112["dance break"] = "http://www.roblox.com/asset/?id=15963314052"
 				r112["dolphin dance"] = "http://www.roblox.com/asset/?id=10714068222"
 				r112.floss = "http://www.roblox.com/asset/?id=10714340543"
-				r112[R[118][23]] = "rbxassetid://126275747804327" -- K[23] = "french confidence"
+				r112[R[118][23]] = "rbxassetid://126275747804327"  
 				r112["frosty flair"] = "http://www.roblox.com/asset/?id=10214311282"
-				r112[R[118][17]] = "rbxassetid://118493257042591" -- K[17] = "full wiggle"
+				r112[R[118][17]] = "rbxassetid://118493257042591"  
 				r112["gangnam style"] = "rbxassetid://129764254213842"
-				r112[R[118][164]] = "rbxassetid://112082806790047" -- K[164] = "ghost floating"
+				r112[R[118][164]] = "rbxassetid://112082806790047"  
 				r112.gun = "rbxassetid://107728954756412"
 				r112["hip bounce"] = "rbxassetid://103606174140721"
 				r112["hype dance"] = "http://www.roblox.com/asset/?id=10714369624"
@@ -102309,16 +102522,16 @@ return (function(...)
 				r112["line dance"] = "http://www.roblox.com/asset/?id=10714383856"
 				r112["long legs"] = "rbxassetid://136418721245851"
 				r112["rock out"] = "http://www.roblox.com/asset/?id=18225053113"
-				r112[R[118][138]] = "http://www.roblox.com/asset/?id=10714386947" -- K[138] = "samba"
+				r112[R[118][138]] = "http://www.roblox.com/asset/?id=10714386947"  
 				r112["solar system"] = "rbxassetid://86806707642727"
-				r112[R[118][18]] = "rbxassetid://117500772997394" -- K[18] = "spiral"
+				r112[R[118][18]] = "rbxassetid://117500772997394"  
 				r112["still standing"] = "http://www.roblox.com/asset/?id=11444443576"
-				r112[R[118][145]] = "http://www.roblox.com/asset/?id=10714345459" -- K[145] = "take me under"
+				r112[R[118][145]] = "http://www.roblox.com/asset/?id=10714345459"  
 				r112["take the l"] = "rbxassetid://84744842499780"
 				r112["the worm"] = "rbxassetid://112024753958948"
 				r112.twirl = "http://www.roblox.com/asset/?id=10714293450"
 				r112["zesty sturdy"] = "rbxassetid://135352615099208"
-				ANIM_CUSTOM = R[118][73] -- K[73] = "custom"
+				ANIM_CUSTOM = R[118][73]  
 				anim_choice_names = {}
 				R[17], R[18], R[19] = pairs(r112)
 				for item_e in R[17], R[18], R[19] do
@@ -102330,11 +102543,11 @@ return (function(...)
 					R[3](anim_choice_names, ANIM_CUSTOM)
 					local c1166 = CELL(R, 118)
 					R[245] = function(...)
-						-- [fix 11-08 E_world_misc] clean rewrite of the custom animation id resolver (used by anim_changed NATIVE[70] when
-						-- anim_preset = "custom"). Both generic-for loops were lifted as `(78)()` (calls a number) -> "attempt to call a number
-						-- value" and the animation never changed. Same flow as the lifted state machine: strip "rbxassetid://", take the digits,
-						-- pcall(game.GetObjects), return the first Animation (or a descendant Animation with an id), else a new Animation with that id.
-						-- [merge m2] also covers p2_F_tabs_character_settings F-B7 (outer GetObjects / inner GetDescendants iterators were (78)()).
+						 
+						 
+						 
+						 
+						 
 						local id = tostring(... or ""):gsub("rbxassetid://", "")
 						id = id:match("%d+")
 						if not id or id == "" then
@@ -102384,7 +102597,7 @@ return (function(...)
 					R[5] = LocalPlayer.CharacterAdded
 					R[5].Connect(R[5], anim_stop)
 					set_identity(8)
-					R[3] = Color3.new(R[118][68], 1, R[118][68]) -- K[68] = 1
+					R[3] = Color3.new(R[118][68], 1, R[118][68])  
 					R[4] = getgenv
 					CLOSEK(R, 12)
 					R[12] = R[4]()
@@ -102392,20 +102605,20 @@ return (function(...)
 				end
 				if not R[17] then
 					R[17] = {}
-					R[17].box = R[118][13] -- K[13] = false
+					R[17].box = R[118][13]  
 					R[17].box_color1 = R[3]
 					R[17].box_color2 = R[3]
 					R[17].box_color3 = R[3]
 					R[17].box_rotation = 0
-					R[5] = R[118][13] -- K[13] = false
+					R[5] = R[118][13]  
 					R[17].box_moving = R[5]
-					R[17].box_rotation_speed = R[118][36] -- K[36] = 0.10000000000000001
+					R[17].box_rotation_speed = R[118][36]  
 					R[17].fill = false
 					R[17].fill_color1 = R[3]
 					R[17].fill_color2 = R[3]
 					R[17].fill_color3 = R[3]
 					R[17].fill_alpha1 = 0.5
-					R[17].fill_alpha2 = R[118][172] -- K[172] = 0.5
+					R[17].fill_alpha2 = R[118][172]  
 					R[17].fill_alpha3 = 0.5
 					R[17].fill_rotation = 0
 					R[17].fill_moving = false
@@ -102415,7 +102628,7 @@ return (function(...)
 					R[17].skeleton_color1 = R[3]
 					R[17].skeleton_color2 = R[3]
 					R[17].skeleton_color3 = R[3]
-					R[17].skeleton_outline = R[118][13] -- K[13] = false
+					R[17].skeleton_outline = R[118][13]  
 					R[17].skeleton_thickness = 1
 					R[17].name = false
 					R[17].name_color1 = R[3]
@@ -102423,7 +102636,7 @@ return (function(...)
 					R[17].name_color3 = R[3]
 					R[17].name_rotation = 0
 					R[17].name_font = "default"
-					R[17].weapon = R[118][13] -- K[13] = false
+					R[17].weapon = R[118][13]  
 					R[17].weapon_color1 = R[3]
 					R[17].weapon_color2 = R[3]
 					R[17].weapon_color3 = R[3]
@@ -102435,23 +102648,23 @@ return (function(...)
 					R[17].distance_rotation = 0
 					R[17].healthbar = false
 					R[17].healthbar_color_start = Color3.new(0, 1, 0)
-					R[4] = Color3.new(R[118][68], 1, R[118][1]) -- K[1] = 0; K[68] = 1
+					R[4] = Color3.new(R[118][68], 1, R[118][1])  
 					R[17].healthbar_color_middle = R[4]
 					R[17].healthbar_color_end = Color3.new(1, 0, 0)
-					R[17].healthbar_resize = R[118][85] -- K[85] = true
+					R[17].healthbar_resize = R[118][85]  
 					R[17].healthbar_moving = false
 					R[17].healthbar_type = "gradient"
 					R[17].healthbar_slices = 1
-					R[17].healthbar_speed = R[118][68] -- K[68] = 1
-					R[17].healthbar_health_lerp = R[118][173] -- K[173] = 0.050000000000000003
+					R[17].healthbar_speed = R[118][68]  
+					R[17].healthbar_health_lerp = R[118][173]  
 					R[17].flag_staring_text = false
 					R[17].flag_staring_text_color1 = R[3]
 					R[17].flag_health_text = false
 					R[17].flag_health_text_color1 = R[3]
 					R[17].flag_health_text_color2 = R[3]
-					R[17].flag_font = R[118][128] -- K[128] = "smallest pixel"
-					R[17].flag_style = R[118][54] -- K[54] = "upper"
-					R[17].flag_prefix = R[118][34] -- K[34] = "full"
+					R[17].flag_font = R[118][128]  
+					R[17].flag_style = R[118][54]  
+					R[17].flag_prefix = R[118][34]  
 					R[17].flag_bridge = ": "
 					R[17].world_name = false
 					R[17].world_name_color = R[3]
@@ -102464,24 +102677,24 @@ return (function(...)
 					R[17].world_fade_mode = "shrink fade"
 					R[17].world_font = "monocraft"
 					R[5] = {}
-					R[5].Grenade = R[118][85] -- K[85] = true
+					R[5].Grenade = R[118][85]  
 					R[5].Molotov = true
 					R[5].Satchel = true
-					R[5].Flashbang = R[118][85] -- K[85] = true
-					R[5][R[118][182]] = true -- K[182] = "Smoke Grenade"
+					R[5].Flashbang = R[118][85]  
+					R[5][R[118][182]] = true  
 					R[5]["Subspace Tripmine"] = true
 					R[17].world_whitelist = R[5]
 					R[17].override_appearance = false
-					R[17].body_color = R[118][13] -- K[13] = false
+					R[17].body_color = R[118][13]  
 					R[17].body_color_value = R[3]
 					R[17].material = false
 					R[17].material_value = "ForceField"
 					R[17].body_disables = {}
-					R[17].body_transparency = R[118][31] -- K[31] = 100
+					R[17].body_transparency = R[118][31]  
 					R[17].chams = false
 					R[17].chams_color = R[3]
 					R[17].chams_color2 = R[3]
-					R[17].chams_alpha_fill = R[118][40] -- K[40] = 2
+					R[17].chams_alpha_fill = R[118][40]  
 					R[17].chams_alpha_outline = 1
 					R[17].chams_settings = {}
 					R[17].effects_particle = false
@@ -102494,9 +102707,9 @@ return (function(...)
 					R[17].effects_aura_color2 = R[3]
 					R[17].effects_aura_color3 = R[3]
 					R[17].effects_aura_value = {}
-					R[17].show_team = R[118][13] -- K[13] = false
+					R[17].show_team = R[118][13]  
 					R[17].round_only = true
-					R[17].bounds_type = R[118][142] -- K[142] = "dynamic"
+					R[17].bounds_type = R[118][142]  
 					R[17].bounds_width_scale = 100
 					R[17].font = "monocraft"
 					R[17].name_type = "Name"
@@ -102586,8 +102799,8 @@ return (function(...)
 						end
 					end
 					local esp_font_list = {}
-					R[19] = R[118][128] -- K[128] = "smallest pixel"
-					R[21] = R[118][82] -- K[82] = "pixel arial"
+					R[19] = R[118][128]  
+					R[21] = R[118][82]  
 					table.move({
 						"monocraft bold",
 						R[19],
@@ -102600,15 +102813,15 @@ return (function(...)
 					}, 1, 8, 1, esp_font_list)
 					ESP_FONT_LIST = esp_font_list
 					esp_font_list = {}
-					R[18] = R[118][91] -- K[91] = "ForceField"
-					R[23] = R[118][154] -- K[154] = "WoodPlanks"
-					R[30] = R[118][69] -- K[69] = "Cobblestone"
-					R[31] = R[118][92] -- K[92] = "Rock"
-					R[33] = R[118][195] -- K[195] = "Basalt"
+					R[18] = R[118][91]  
+					R[23] = R[118][154]  
+					R[30] = R[118][69]  
+					R[31] = R[118][92]  
+					R[33] = R[118][195]  
 					CLOSEK(R, 39)
-					R[39] = R[118][88] -- K[88] = "Foil"
-					R[46] = R[118][120] -- K[120] = "Mud"
-					R[49] = R[118][196] -- K[196] = "Salt"
+					R[39] = R[118][88]  
+					R[46] = R[118][120]  
+					R[49] = R[118][196]  
 					R[19] = "Neon"
 					R[20] = "Plastic"
 					R[21] = "SmoothPlastic"
@@ -102676,18 +102889,18 @@ return (function(...)
 					}, 1, 35, 1, esp_font_list)
 					ESP_MATERIAL_LIST = esp_font_list
 					esp_font_list = {}
-					R[22] = R[118][112] -- K[112] = "triangles"
+					R[22] = R[118][112]  
 					table.move({ "orbs", "hearts", "glowing", "heavenly", R[22] }, 1, 5, 1, esp_font_list)
 					ESP_PARTICLE_LIST = esp_font_list
 					esp_font_list = {}
-					R[19] = R[118][75] -- K[75] = "mist"
-					R[23] = R[118][26] -- K[26] = "wire"
-					R[28] = R[118][94] -- K[94] = "aurora"
-					R[30] = R[118][27] -- K[27] = "ribbon"
-					R[32] = R[118][18] -- K[18] = "spiral"
-					R[35] = R[118][114] -- K[114] = "twilight"
-					R[37] = R[118][124] -- K[124] = "celestial"
-					R[38] = R[118][28] -- K[28] = "starlight"
+					R[19] = R[118][75]  
+					R[23] = R[118][26]  
+					R[28] = R[118][94]  
+					R[30] = R[118][27]  
+					R[32] = R[118][18]  
+					R[35] = R[118][114]  
+					R[37] = R[118][124]  
+					R[38] = R[118][28]  
 					table.move({
 						"zen",
 						R[19],
@@ -102713,8 +102926,8 @@ return (function(...)
 					}, 1, 21, 1, esp_font_list)
 					ESP_AURA_LIST = esp_font_list
 					esp_font_list = {}
-					R[18] = R[118][141] -- K[141] = "Grenade"
-					R[21] = R[118][194] -- K[194] = "Flashbang"
+					R[18] = R[118][141]  
+					R[21] = R[118][194]  
 					table.move({ R[18], "Molotov", "Satchel", R[21], "Smoke Grenade", "Subspace Tripmine" }, 1, 6, 1, esp_font_list)
 					ESP_WORLD_ITEMS = esp_font_list
 					R[20], R[21], R[22] = ipairs(ESP_MATERIAL_LIST)
@@ -102738,11 +102951,11 @@ return (function(...)
 				VM_CHAMS_MATERIAL_LIST = R[3](modules)
 				R[3] = VM_CHAMS_MATERIAL_LIST
 				R[83] = 35
-				modules = R[118][68] -- K[68] = 1
+				modules = R[118][68]  
 				modules = R[83] + modules
 				R[3][modules] = "Rainbow"
 				R[3] = {}
-				modules = R[118][130] -- K[130] = "Default"
+				modules = R[118][130]  
 				table.move({ modules }, 1, 1, 1, R[3])
 				VM_ARM_MATERIAL_LIST = R[3]
 				modules = ESP_MATERIAL_LIST
@@ -102752,15 +102965,15 @@ return (function(...)
 				end
 				do
 					local hit_pack_effects = {}
-					R[24] = R[118][59] -- K[59] = "Sun Rays"
-					R[25] = R[118][189] -- K[189] = "Tornado"
-					R[31] = R[118][100] -- K[100] = "Ring"
-					R[34] = R[118][79] -- K[79] = "Thunder"
-					R[37] = R[118][43] -- K[43] = "Portal"
-					R[38] = R[118][51] -- K[51] = "Filled  Circle"
-					R[41] = R[118][105] -- K[105] = "Cyclone"
+					R[24] = R[118][59]  
+					R[25] = R[118][189]  
+					R[31] = R[118][100]  
+					R[34] = R[118][79]  
+					R[37] = R[118][43]  
+					R[38] = R[118][51]  
+					R[41] = R[118][105]  
 					CLOSEK(R, 44)
-					R[44] = R[118][163] -- K[163] = "Zap"
+					R[44] = R[118][163]  
 					R[18] = "fortnite damage"
 					R[19] = "slashes"
 					R[20] = "explosion"
@@ -102821,8 +103034,8 @@ return (function(...)
 					end
 					R[3](R[4], R[5])
 					R[3] = {}
-					R[4] = R[118][132] -- K[132] = "remove accessories from clone"
-					R[6] = R[118][64] -- K[64] = "cycle colors for text"
+					R[4] = R[118][132]  
+					R[6] = R[118][64]  
 					table.move({ R[4], "stack damage together", R[6], "original colors | phantom forces" }, 1, 4, 1, R[3])
 					HIT_PACK_SETTINGS = R[3]
 					R[3] = {}
@@ -102846,8 +103059,8 @@ return (function(...)
 					end
 				end
 				R[17] = {}
-				R[24] = R[118][139] -- K[139] = "slide animation"
-				R[26] = R[118][183] -- K[183] = "shoot animation"
+				R[24] = R[118][139]  
+				R[26] = R[118][183]  
 				table.move({
 					"sway",
 					"tilt",
@@ -102873,7 +103086,7 @@ return (function(...)
 					R[3] = type(R[11])
 					if R[3] == "string" then
 						R[3] = #R[11]
-						R[4] = R[118][1] -- K[1] = 0
+						R[4] = R[118][1]  
 						if R[3] ~= R[4] then
 							R[149], R[150] = loadstring(R[11])
 							R[3] = R[149]
@@ -102944,23 +103157,23 @@ return (function(...)
 									local z_index
 									z_index, r14 = ...
 									local frame = Instance.new("Frame")
-									frame.AnchorPoint = Vector2.new(0.5, c588[6][c588[5]][172]) -- K[172] = 0.5
-									frame.Position = UDim2.fromScale(0.5, c588[6][c588[5]][172]) -- K[172] = 0.5
+									frame.AnchorPoint = Vector2.new(0.5, c588[6][c588[5]][172])  
+									frame.Position = UDim2.fromScale(0.5, c588[6][c588[5]][172])  
 									frame.Size = UDim2.fromOffset(0, 0)
 									frame.BackgroundColor3 = Color3.new(1, 1, 1)
 									local background_transparency
 									if r14 then
-										background_transparency = c588[6][c588[5]][1] -- K[1] = 0
+										background_transparency = c588[6][c588[5]][1]  
 										if not (background_transparency) then
-											background_transparency = c588[6][c588[5]][68] -- K[68] = 1
+											background_transparency = c588[6][c588[5]][68]  
 										end
 									else
-										background_transparency = c588[6][c588[5]][68] -- K[68] = 1
+										background_transparency = c588[6][c588[5]][68]  
 									end
 									frame.BackgroundTransparency = background_transparency
 									frame.BorderSizePixel = 0
 									frame.ZIndex = z_index
-									frame.Visible = c588[6][c588[5]][13] -- K[13] = false
+									frame.Visible = c588[6][c588[5]][13]  
 									frame.Parent = parent_b
 									local ui_corner = Instance.new("UICorner")
 									ui_corner.CornerRadius = UDim.new(1, 0)
@@ -102976,9 +103189,9 @@ return (function(...)
 										r2 = r3_9
 										r3 = ui_gradient
 									else
-										local parent = Instance.new(c588[6][c588[5]][74]) -- K[74] = "UIStroke"
+										local parent = Instance.new(c588[6][c588[5]][74])  
 										parent.Thickness = 1
-										parent.Color = Color3.new(c588[6][c588[5]][68], 1, 1) -- K[68] = 1
+										parent.Color = Color3.new(c588[6][c588[5]][68], 1, 1)  
 										parent.Parent = frame
 										local ui_gradient_b = Instance.new("UIGradient")
 										ui_gradient_b.Enabled = false
@@ -103043,12 +103256,12 @@ return (function(...)
 																end
 															else
 																if not c593 then
-																	drawing.Transparency = (c588[6][c588[5]][68] - color) -- K[68] = 1
+																	drawing.Transparency = (c588[6][c588[5]][68] - color)  
 																	break
 																end
 																frame.BackgroundTransparency = (1 - color)
 															end
-															-- [fix 11-07] RECONSTRUCTED gradient property apply (block never decrypted live); was error "self-loop at block 23" every frame
+															 
 															if part then
 																if arg2 == "GradientColor" then
 																	part.Color = color
@@ -103063,7 +103276,7 @@ return (function(...)
 																end
 															end
 														end
-													end -- K[84] = "Color"
+													end  
 												else
 													x = color.X
 													y = color.Y
@@ -103077,9 +103290,9 @@ return (function(...)
 													frame.Position = UDim2.fromOffset(x, y)
 												end
 											else
-												offsetX = color * c588[6][c588[5]][40] -- K[40] = 2
+												offsetX = color * c588[6][c588[5]][40]  
 												frame.Size = UDim2.fromOffset(offsetX, offsetX)
-											end -- K[158] = "Radius"
+											end  
 										until true
 										do return end
 									end
@@ -103088,15 +103301,15 @@ return (function(...)
 								fov_circle_d = new_fov_circle(3, false)
 								fov_circle_d.Thickness = 1
 								fov_circle_d.Color = Color3.new(1, 1, 1)
-								fov_circle_d.Visible = R[118][13] -- K[13] = false
+								fov_circle_d.Visible = R[118][13]  
 								fov_circle_c = new_fov_circle(3, false)
 								fov_circle_c.Thickness = 1
 								fov_circle_c.Color = Color3.new(1, 1, 1)
-								fov_circle_c.Visible = R[118][13] -- K[13] = false
+								fov_circle_c.Visible = R[118][13]  
 								fov_circle_b = new_fov_circle(2, false)
 								fov_circle_b.Thickness = 2
-								fov_circle_b.Color = Color3.new(0, R[118][1], 0) -- K[1] = 0
-								fov_circle_b.Visible = R[118][13] -- K[13] = false
+								fov_circle_b.Color = Color3.new(0, R[118][1], 0)  
+								fov_circle_b.Visible = R[118][13]  
 								fov_circle = new_fov_circle(2, false)
 								R[3] = not R[117]
 							end
@@ -103110,7 +103323,7 @@ return (function(...)
 							do
 								fov_circle.Thickness = 2
 								fov_circle.Color = Color3.new(0, 0, 0)
-								fov_circle.Visible = R[118][13] -- K[13] = false
+								fov_circle.Visible = R[118][13]  
 								fov_radius_smoothed = math_floor_precision_b
 								fov_outline_shown = false
 								aimbot_radius_smoothed = math_floor_precision_b
@@ -103118,10 +103331,10 @@ return (function(...)
 								aimbot_outline_shown = false
 								ragebot_fire_part = math_floor_precision_b
 								ragebot_screen_position = NATIVE[90]({})
-								fov_circle_f = new_fov_circle(R[118][40], R[118][85]) -- K[85] = true; K[40] = 2
+								fov_circle_f = new_fov_circle(R[118][40], R[118][85])  
 								fov_circle_f.Visible = false
 								fov_circle_e = new_fov_circle(2, true)
-								fov_circle_e.Visible = R[118][13] -- K[13] = false
+								fov_circle_e.Visible = R[118][13]  
 								restore_nested = NATIVE[113]({})
 								R[151] = tick()
 								R[152] = NumberSequence.new(0)
@@ -103129,10 +103342,10 @@ return (function(...)
 								local r153_2 = {}
 								R[3] = NumberSequenceKeypoint.new
 								CLOSEK(R, 155)
-								R[155] = R[118][1] -- K[1] = 0
+								R[155] = R[118][1]  
 								R[154] = R[3](R[155], 1)
 								R[3] = NumberSequenceKeypoint.new
-								R[157] = R[118][1] -- K[1] = 0
+								R[157] = R[118][1]  
 								R[156] = 0.5
 								CLOSEK(R, 155)
 								R[155] = R[3]
@@ -103157,15 +103370,15 @@ return (function(...)
 										if r2_3[1] == r27 then
 											if r2_3[2] == r28 then
 												if r2_3[c317[6][c317[5]][187]] == r29 then
-													local r2_2 = r2_3[c317[6][c317[5]][38]] -- K[38] = 4
+													local r2_2 = r2_3[c317[6][c317[5]][38]]  
 													do return r2_2 end
-												end -- K[187] = 3
+												end  
 											end
-											-- [fix 11-07] cache entry differs -> rebuild the gradient; was an UNRESOLVED error
+											 
 										end
 									end
 									if r29 then
-										-- [fix 11-07] RECONSTRUCTED 3-colour gradient (cached like the 2-colour one); was a junk error
+										 
 										local color_sequence = ColorSequence.new({
 											ColorSequenceKeypoint.new(0, r27),
 											ColorSequenceKeypoint.new(0.5, r28),
@@ -103186,14 +103399,14 @@ return (function(...)
 									text, arg, text2, arg2 = ...
 									local u1_1 = tonumber(text)
 									if not (u1_1) then
-										u1_1 = c318[6][c318[5]][1] -- K[1] = 0
+										u1_1 = c318[6][c318[5]][1]  
 									end
 									if arg then
 										local u1_137 = tonumber(text2)
 										if not (u1_137) then
-											u1_137 = c318[6][c318[5]][137] -- K[137] = 10
+											u1_137 = c318[6][c318[5]][137]  
 										end
-										u1_1 = (u1_1 + ((arg2 * u1_137) * 3.6)) % c318[6][c318[5]][109] -- K[109] = 360
+										u1_1 = (u1_1 + ((arg2 * u1_137) * 3.6)) % c318[6][c318[5]][109]  
 									end
 									do return u1_1 end
 								end
@@ -103216,7 +103429,7 @@ return (function(...)
 									if not (R_1[12]) then
 										R_1[12] = 100
 									end
-									R_1[20] = (R_1[8] - c321) * (R_1[12] / c320[6][c320[5]][31]) -- K[31] = 100
+									R_1[20] = (R_1[8] - c321) * (R_1[12] / c320[6][c320[5]][31])  
 									if not (R_1[9]) then
 										R_1[9] = 0
 									end
@@ -103228,7 +103441,7 @@ return (function(...)
 												if R_1[18] ~= "Gradient" then
 													part.Gradient = true
 													R_1[3] = Color3.new
-													R_1[14] = c320[6][c320[5]][68] -- K[68] = 1
+													R_1[14] = c320[6][c320[5]][68]  
 													vj_1 = 1
 													part.Color = R_1[3](vj_1, R_1[14], 1)
 													part.Transparency = R_1[7]
@@ -103238,22 +103451,22 @@ return (function(...)
 													table.move(t28429121_1, 1, vj_1, 3, R_1)
 													part.GradientColor = R_1[3]
 													part.GradientTransparency = gradient_transparency_b
-													R_1[4] = R_1[9] + R_1[20] * c320[6][c320[5]][11] -- K[11] = 25
+													R_1[4] = R_1[9] + R_1[20] * c320[6][c320[5]][11]  
 													part.GradientRotation = R_1[4] % 360
 												else
 													part.Gradient = true
 													R_1[3] = Color3.new
-													vj_1 = c320[6][c320[5]][68] -- K[68] = 1
+													vj_1 = c320[6][c320[5]][68]  
 													part.Color = R_1[3](vj_1, 1, 1)
 													part.Transparency = R_1[7]
 													R_1[4] = not R_1[18]
 													if R_1[4] then
 														R_1[3] = math.sin
 														R_1[4] = c320[6][c320[5]]
-														R_1[8] = (R_1[3](R_1[20] * R_1[4][187]) + 1) * c320[6][c320[5]][172] -- K[172] = 0.5
+														R_1[8] = (R_1[3](R_1[20] * R_1[4][187]) + 1) * c320[6][c320[5]][172]  
 														part.Gradient = false
 														if R_1[10] then
-															R_1[3] = c320[6][c320[5]][172] -- K[172] = 0.5
+															R_1[3] = c320[6][c320[5]][172]  
 															if R_1[8] < R_1[3] then
 																R_1[4] = R_1[5]
 																R_1[3] = R_1[5].lerp
@@ -103263,7 +103476,7 @@ return (function(...)
 																if not (R_1[12]) then
 																	R_1[4] = R_1[6]
 																	R_1[3] = R_1[6].lerp
-																	R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40] -- K[40] = 2; K[172] = 0.5
+																	R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40]  
 																	vj_1 = R_1[4]
 																	R_1[12] = R_1[3](vj_1, R_1[10], R_1[16])
 																	if not (R_1[12]) then
@@ -103276,7 +103489,7 @@ return (function(...)
 															else
 																R_1[4] = R_1[6]
 																R_1[3] = R_1[6].lerp
-																R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40] -- K[40] = 2; K[172] = 0.5
+																R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40]  
 																vj_1 = R_1[4]
 																R_1[12] = R_1[3](vj_1, R_1[10], R_1[16])
 																if not (R_1[12]) then
@@ -103301,21 +103514,21 @@ return (function(...)
 														t23578625_1 = table.pack(R_1[12](part, R_1[5], R_1[6], R_1[10]))
 														table.move(t23578625_1, 1, vj_1, 12, R_1)
 														part.GradientColor = R_1[12]
-														part.GradientRotation = (R_1[9] + R_1[20] * c320[6][c320[5]][65]) % 360 -- K[65] = 60
+														part.GradientRotation = (R_1[9] + R_1[20] * c320[6][c320[5]][65]) % 360  
 													end
 												end
 											else
-												part.Gradient = c320[6][c320[5]][13] -- K[13] = false
+												part.Gradient = c320[6][c320[5]][13]  
 												part.Color = R_1[5]
 												part.Transparency = R_1[7] * (0.35 + 0.65 * (math.sin(R_1[20] * 3) + 1) * 0.5)
 											end
 										else
 											R_1[3] = math.sin
 											R_1[4] = c320[6][c320[5]]
-											R_1[8] = (R_1[3](R_1[20] * R_1[4][187]) + 1) * c320[6][c320[5]][172] -- K[172] = 0.5
+											R_1[8] = (R_1[3](R_1[20] * R_1[4][187]) + 1) * c320[6][c320[5]][172]  
 											part.Gradient = false
 											if R_1[10] then
-												R_1[3] = c320[6][c320[5]][172] -- K[172] = 0.5
+												R_1[3] = c320[6][c320[5]][172]  
 												if R_1[8] < R_1[3] then
 													R_1[4] = R_1[5]
 													R_1[3] = R_1[5].lerp
@@ -103325,7 +103538,7 @@ return (function(...)
 													if not (R_1[12]) then
 														R_1[4] = R_1[6]
 														R_1[3] = R_1[6].lerp
-														R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40] -- K[40] = 2; K[172] = 0.5
+														R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40]  
 														vj_1 = R_1[4]
 														R_1[12] = R_1[3](vj_1, R_1[10], R_1[16])
 														if not (R_1[12]) then
@@ -103338,7 +103551,7 @@ return (function(...)
 												else
 													R_1[4] = R_1[6]
 													R_1[3] = R_1[6].lerp
-													R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40] -- K[40] = 2; K[172] = 0.5
+													R_1[16] = (R_1[8] - c320[6][c320[5]][172]) * c320[6][c320[5]][40]  
 													vj_1 = R_1[4]
 													R_1[12] = R_1[3](vj_1, R_1[10], R_1[16])
 													if not (R_1[12]) then
@@ -103397,11 +103610,11 @@ return (function(...)
 									fly_forced = fly_forced_b
 								end)
 								CLOSEK(R, 155)
-								R[155] = R[118][13] -- K[13] = false
+								R[155] = R[118][13]  
 								R[247] = NATIVE[66]({ flags_b })
 								set_stretch_active = NATIVE[57]({ CELL(R, 155), r119, R[247] })
 								r249 = {}
-								clone_b = fn_value_f(lighting, R[118][159], "Sky") -- K[159] = "Sky"
+								clone_b = fn_value_f(lighting, R[118][159], "Sky")  
 							end
 							if clone_b then
 								clone_b = clone_b:Clone()
@@ -103412,19 +103625,19 @@ return (function(...)
 							table.move({ "264908339", "264907909", "264909420", "264909758", "264908886", "264907379" }, 1, 6, 1, sun_set)
 							r114.SunSet = sun_set
 							sun_set = {}
-							R[25] = R[118][16] -- K[16] = "7951706908"
-							R[28] = R[118][9] -- K[9] = "7951700251"
+							R[25] = R[118][16]  
+							R[28] = R[118][9]  
 							table.move({ "7951826533", R[25], "7951694757", "7951697216", R[28], "7951703855" }, 1, 6, 1, sun_set)
 							r114.Heaven = sun_set
 							sun_set = {}
-							R[25] = R[118][171] -- K[171] = "5346760689"
-							R[26] = R[118][161] -- K[161] = "5346760919"
-							R[27] = R[118][155] -- K[155] = "5346761102"
+							R[25] = R[118][171]  
+							R[26] = R[118][161]  
+							R[27] = R[118][155]  
 							table.move({ "5346760450", R[25], R[26], R[27], "5346761335", "5346761509" }, 1, 6, 1, sun_set)
 							r114.Gloomy = sun_set
 							sun_set = {}
-							R[28] = R[118][140] -- K[140] = "87408857415924"
-							R[29] = R[118][122] -- K[122] = "13781740568136"
+							R[28] = R[118][140]  
+							R[29] = R[118][122]  
 							table.move({
 								"129876530632297",
 								"108406529909981",
@@ -103435,18 +103648,18 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114["Nebula Purple"] = sun_set
 							sun_set = {}
-							R[24] = R[118][110] -- K[110] = "214399891"
-							R[27] = R[118][63] -- K[63] = "214405668"
+							R[24] = R[118][110]  
+							R[27] = R[118][63]  
 							table.move({ R[24], "214399887", "214399894", R[27], "214399899", "214399889" }, 1, 6, 1, sun_set)
 							r114.Jungle = sun_set
 							sun_set = {}
-							R[24] = R[118][8] -- K[8] = "525546178"
-							R[26] = R[118][152] -- K[152] = "525548536"
-							R[29] = R[118][46] -- K[46] = "525546479"
+							R[24] = R[118][8]  
+							R[26] = R[118][152]  
+							R[29] = R[118][46]  
 							table.move({ R[24], "525544628", R[26], "525550171", "525545319", R[29] }, 1, 6, 1, sun_set)
 							r114.Jungle2 = sun_set
 							sun_set = {}
-							R[29] = R[118][4] -- K[4] = "12474835757"
+							R[29] = R[118][4]  
 							table.move({
 								"12474836637",
 								"12474837052",
@@ -103457,37 +103670,37 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114["Mountain Scape"] = sun_set
 							sun_set = {}
-							R[24] = R[118][166] -- K[166] = "252760981"
-							R[26] = R[118][19] -- K[19] = "252761439"
+							R[24] = R[118][166]  
+							R[26] = R[118][19]  
 							table.move({ R[24], "252763035", R[26], "252760980", "252760986", "252762652" }, 1, 6, 1, sun_set)
 							r114["Yellowy Cloud"] = sun_set
 							sun_set = {}
-							R[24] = R[118][136] -- K[136] = "340908398"
-							R[25] = R[118][131] -- K[131] = "340908450"
-							R[27] = R[118][58] -- K[58] = "340908504"
+							R[24] = R[118][136]  
+							R[25] = R[118][131]  
+							R[27] = R[118][58]  
 							table.move({ R[24], R[25], "340908468", R[27], "340908530", "340908586" }, 1, 6, 1, sun_set)
 							r114.Aurora = sun_set
-							clone_b = R[118][95] -- K[95] = "Winter Mountain"
+							clone_b = R[118][95]  
 							sun_set = {}
-							R[28] = R[118][61] -- K[61] = "402229417"
+							R[28] = R[118][61]  
 							table.move({ "402229526", "402229596", "402229293", "402229368", R[28], "402229564" }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
 							sun_set = {}
-							R[25] = R[118][48] -- K[48] = "255027967"
-							R[27] = R[118][33] -- K[33] = "255027938"
+							R[25] = R[118][48]  
+							R[27] = R[118][33]  
 							table.move({ "255027929", R[25], "255027923", R[27], "255027946", "255027960" }, 1, 6, 1, sun_set)
 							r114.Stormy = sun_set
-							clone_b = R[118][3] -- K[3] = "Aesthetic3"
+							clone_b = R[118][3]  
 							sun_set = {}
-							R[25] = R[118][20] -- K[20] = "151165197"
+							R[25] = R[118][20]  
 							table.move({ "151165214", R[25], "151165224", "151165191", "151165206", "151165227" }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
 							sun_set = {}
-							R[24] = R[118][30] -- K[30] = "15470198023"
-							R[26] = R[118][146] -- K[146] = "15470200128"
+							R[24] = R[118][30]  
+							R[26] = R[118][146]  
 							table.move({ R[24], "15470151245", R[26], "15470202648", "15470204862", "15470207755" }, 1, 6, 1, sun_set)
 							r114.AestheticMountains = sun_set
-							clone_b = R[118][129] -- K[129] = "Afternoon"
+							clone_b = R[118][129]  
 							sun_set = {}
 							table.move({ "162001887", "161998893", "162001897", "162001904", "162001919", "162001926" }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
@@ -103501,12 +103714,12 @@ return (function(...)
 								"15470303050",
 							}, 1, 6, 1, sun_set)
 							r114.BetterNight = sun_set
-							clone_b = R[118][83] -- K[83] = "BetterNight3"
+							clone_b = R[118][83]  
 							sun_set = {}
-							R[25] = R[118][24] -- K[24] = "2670643365"
-							R[26] = R[118][151] -- K[151] = "2670643214"
-							R[28] = R[118][174] -- K[174] = "2670644173"
-							R[29] = R[118][42] -- K[42] = "2670644331"
+							R[25] = R[118][24]  
+							R[26] = R[118][151]  
+							R[28] = R[118][174]  
+							R[29] = R[118][42]  
 							table.move({ "2670643994", R[25], R[26], "2670643070", R[28], R[29] }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
 							sun_set = {}
@@ -103520,25 +103733,25 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114.Blizzard = sun_set
 							sun_set = {}
-							R[27] = R[118][15] -- K[15] = "366731613"
-							R[28] = R[118][52] -- K[52] = "366731514"
+							R[27] = R[118][15]  
+							R[28] = R[118][52]  
 							table.move({ "366731024", "367147970", "366731193", R[27], R[28], "367149078" }, 1, 6, 1, sun_set)
 							r114["Blue Space"] = sun_set
 							sun_set = {}
-							R[24] = R[118][111] -- K[111] = "591058823"
-							R[29] = R[118][6] -- K[6] = "591059642"
+							R[24] = R[118][111]  
+							R[29] = R[118][6]  
 							table.move({ R[24], "591059876", "591058104", "591057861", "591057625", R[29] }, 1, 6, 1, sun_set)
 							r114.BlueClouds = sun_set
 							sun_set = {}
-							R[24] = R[118][119] -- K[119] = "16876541778"
-							R[26] = R[118][190] -- K[190] = "16876546384"
-							R[27] = R[118][98] -- K[98] = "16876548320"
-							R[28] = R[118][21] -- K[21] = "16876550345"
-							R[29] = R[118][179] -- K[179] = "16876552681"
+							R[24] = R[118][119]  
+							R[26] = R[118][190]  
+							R[27] = R[118][98]  
+							R[28] = R[118][21]  
+							R[29] = R[118][179]  
 							table.move({ R[24], "16876543880", R[26], R[27], R[28], R[29] }, 1, 6, 1, sun_set)
 							r114.BlueSpace = sun_set
 							sun_set = {}
-							R[26] = R[118][93] -- K[93] = "11138458027"
+							R[26] = R[118][93]  
 							table.move({
 								"11138450201",
 								"11138453351",
@@ -103549,30 +103762,30 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114["Classic Roblox"] = sun_set
 							sun_set = {}
-							R[27] = R[118][147] -- K[147] = "246480549"
-							R[28] = R[118][49] -- K[49] = "246480565"
-							R[29] = R[118][186] -- K[186] = "246480504"
+							R[27] = R[118][147]  
+							R[28] = R[118][49]  
+							R[29] = R[118][186]  
 							table.move({ "246480323", "246480523", "246480105", R[27], R[28], R[29] }, 1, 6, 1, sun_set)
 							r114.Cloudy = sun_set
 							sun_set = {}
-							R[26] = R[118][198] -- K[198] = "149397697"
-							R[29] = R[118][150] -- K[150] = "149397702"
+							R[26] = R[118][198]  
+							R[29] = R[118][150]  
 							table.move({ "149397692", "149397686", R[26], "149397684", "149397688", R[29] }, 1, 6, 1, sun_set)
 							r114["Dark Skies"] = sun_set
-							clone_b = R[118][197] -- K[197] = "DarkishPink"
+							clone_b = R[118][197]  
 							sun_set = {}
-							R[28] = R[118][72] -- K[72] = "570555882"
+							R[28] = R[118][72]  
 							table.move({ "570555736", "570555964", "570555800", "570555840", R[28], "570555929" }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
 							sun_set = {}
 							table.move({ "323479840", "323481190", "323480314", "323480786", "323480131", "323478865" }, 1, 6, 1, sun_set)
 							r114.Dawn = sun_set
 							sun_set = {}
-							R[27] = R[118][55] -- K[55] = "9778103329"
+							R[27] = R[118][55]  
 							table.move({ "9778108979", "9778110864", "9778101192", R[27], "9778104889", "9778106496" }, 1, 6, 1, sun_set)
 							r114.Dusk = sun_set
 							sun_set = {}
-							R[26] = R[118][115] -- K[115] = "15753305823"
+							R[26] = R[118][115]  
 							table.move({
 								"15753305495",
 								"15753362674",
@@ -103593,24 +103806,24 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114.Ethereal = sun_set
 							sun_set = {}
-							R[27] = R[118][108] -- K[108] = "11457548274"
-							R[28] = R[118][108] -- K[108] = "11457548274"
-							R[29] = R[118][108] -- K[108] = "11457548274"
+							R[27] = R[118][108]  
+							R[28] = R[118][108]  
+							R[29] = R[118][108]  
 							table.move({ "11457548274", "11457548274", "11457548274", R[27], R[28], R[29] }, 1, 6, 1, sun_set)
 							r114.FPSBoost = sun_set
 							sun_set = {}
-							R[26] = R[118][149] -- K[149] = "6286784186"
+							R[26] = R[118][149]  
 							table.move({ "6286780109", "6286782353", R[26], "6286785801", "6286788245", "6286790025" }, 1, 6, 1, sun_set)
 							r114.Flame = sun_set
 							sun_set = {}
-							R[25] = R[118][180] -- K[180] = "415688193"
-							R[27] = R[118][185] -- K[185] = "415688310"
+							R[25] = R[118][180]  
+							R[27] = R[118][185]  
 							table.move({ "415688378", R[25], "415688242", R[27], "415688274", "415688354" }, 1, 6, 1, sun_set)
 							r114.FlamingSunset = sun_set
-							clone_b = R[118][103] -- K[103] = "FunnyStorm"
+							clone_b = R[118][103]  
 							sun_set = {}
-							R[25] = R[118][7] -- K[7] = "6280935347"
-							R[26] = R[118][107] -- K[107] = "6280936575"
+							R[25] = R[118][7]  
+							R[26] = R[118][107]  
 							table.move({ "6280934001", R[25], R[26], "6280938749", "6280940989", "6280942402" }, 1, 6, 1, sun_set)
 							r114[clone_b] = sun_set
 							sun_set = {}
@@ -103624,13 +103837,13 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114.Galaxy = sun_set
 							sun_set = {}
-							R[26] = R[118][41] -- K[41] = "14164389230"
-							R[28] = R[118][70] -- K[70] = "14164402782"
+							R[26] = R[118][41]  
+							R[28] = R[118][70]  
 							table.move({ "14164368678", "14164386126", R[26], "14164398493", R[28], "14164405298" }, 1, 6, 1, sun_set)
 							r114.Galaxy2 = sun_set
-							clone_b = R[118][14] -- K[14] = "Galaxy3"
+							clone_b = R[118][14]  
 							sun_set = {}
-							R[28] = R[118][50] -- K[50] = "14543280890"
+							R[28] = R[118][50]  
 							table.move({
 								"14543264135",
 								"14543358958",
@@ -103644,7 +103857,7 @@ return (function(...)
 							table.move({ "160193404", "160193466", "160193461", "160193469", "160193463", "160193458" }, 1, 6, 1, sun_set)
 							r114.GreenHaze = sun_set
 							sun_set = {}
-							R[24] = R[118][35] -- K[35] = "11730840088"
+							R[24] = R[118][35]  
 							table.move({
 								R[24],
 								"11730842997",
@@ -103655,16 +103868,16 @@ return (function(...)
 							}, 1, 6, 1, sun_set)
 							r114.Hell = sun_set
 							sun_set = {}
-							R[25] = R[118][199] -- K[199] = "714276541"
-							R[26] = R[118][169] -- K[169] = "714276657"
-							R[27] = R[118][148] -- K[148] = "714276648"
+							R[25] = R[118][199]  
+							R[26] = R[118][169]  
+							R[27] = R[118][148]  
 							table.move({ "714276643", R[25], R[26], R[27], "714276638", "714276621" }, 1, 6, 1, sun_set)
 							r114["Horizontal Milky Way"] = sun_set
 							sun_set = {}
 							table.move({ "187713366", "187712428", "187712836", "187713755", "187714525", "187712111" }, 1, 6, 1, sun_set)
 							r114.LunarNight = sun_set
 							sun_set = {}
-							R[24] = R[118][106] -- K[106] = "129876530632297"
+							R[24] = R[118][106]  
 							table.move({
 								R[24],
 								"108406529909981",
@@ -103678,12 +103891,12 @@ return (function(...)
 							table.move({ "368385273", "48015300", "368388290", "368390615", "368385190", "48015387" }, 1, 6, 1, sun_set)
 							r114.Mountains = sun_set
 							sun_set = {}
-							R[24] = R[118][37] -- K[37] = "171448875"
-							R[29] = R[118][181] -- K[181] = "171448889"
+							R[24] = R[118][37]  
+							R[29] = R[118][181]  
 							table.move({ R[24], "171448902", "171448848", "171448933", "171448925", R[29] }, 1, 6, 1, sun_set)
 							r114.Nebula = sun_set
 							sun_set = {}
-							R[24] = R[118][5] -- K[5] = "16932794531"
+							R[24] = R[118][5]  
 							table.move({
 								R[24],
 								"16932797813",
@@ -103906,7 +104119,7 @@ return (function(...)
 								CLOSEK(R, 12)
 								local r12_142 = {}
 								CLOSEK(R, 14)
-								R[14] = R[118][1] -- K[1] = 0
+								R[14] = R[118][1]  
 								local parent_c = terrain
 								tracer_acquire = function(...)
 									local result = table.remove(r12_142)
@@ -103954,7 +104167,7 @@ return (function(...)
 										local travel
 										arg.travel = travel
 									end
-									arg.beam.Enabled = c207[6][c207[5]][13] -- K[13] = false
+									arg.beam.Enabled = c207[6][c207[5]][13]  
 									if arg.outline then
 										arg.outline.Enabled = false
 									end
@@ -103972,7 +104185,7 @@ return (function(...)
 								end
 								tracer_drawings = {}
 								tracer_drawing_loop = math_floor_precision_b
-								TRACER_DRAW_SEGMENTS = R[118][118] -- K[118] = 8
+								TRACER_DRAW_SEGMENTS = R[118][118]  
 								tracer_drawing_free = function(...)
 									local arg = ...
 									local number = 1
@@ -104018,7 +104231,7 @@ return (function(...)
 										do return end
 									end
 									local max = math.max
-									local r12_15 = c210[6][c210[5]][68] -- K[68] = 1
+									local r12_15 = c210[6][c210[5]][68]  
 									local num = tonumber(flags_b_ref_e.bullet_tracer_thickness)
 									local r13_8
 									if num then
@@ -104056,7 +104269,7 @@ return (function(...)
 									if not (num_b) then
 										num_b = 1
 									end
-									r18.hold = max_b(num_b, c210[6][c210[5]][1]) -- K[1] = 0
+									r18.hold = max_b(num_b, c210[6][c210[5]][1])  
 									local bullet_tracer_fade = flags_b_ref_e.bullet_tracer_fade
 									local fade
 									if bullet_tracer_fade then
@@ -104092,8 +104305,8 @@ return (function(...)
 												local r6_2 = vG_1
 												local line_drawing = Drawing.new("Line")
 												line_drawing.Color = Color3.new(0, 0, 0)
-												line_drawing.Thickness = thickness + c210[6][c210[5]][40] -- K[40] = 2
-												line_drawing.Visible = c210[6][c210[5]][13] -- K[13] = false
+												line_drawing.Thickness = thickness + c210[6][c210[5]][40]  
+												line_drawing.Visible = c210[6][c210[5]][13]  
 												r18.shadows[r6_2] = line_drawing
 												vG_1 = vG_1 + vq_1
 												vW_1 = vG_1 <= vs_1
@@ -104222,7 +104435,7 @@ return (function(...)
 										world_effect.Parent = lighting
 									else
 										if bloomEffect then
-											bloomEffect.Enabled = c1255[6][c1255[5]][13] -- K[13] = false
+											bloomEffect.Enabled = c1255[6][c1255[5]][13]  
 										end
 									end
 								end
@@ -104266,7 +104479,7 @@ return (function(...)
 														end
 													end
 													R_1[10] = Instance.new("SunRaysEffect")
-													R_1[3] = c1258[6][c1258[5]][13] -- K[13] = false
+													R_1[3] = c1258[6][c1258[5]][13]  
 													R_1[10].Enabled = R_1[3]
 													pcall(c1256.protect, R_1[10])
 													R_1[10].Parent = lighting
@@ -104300,7 +104513,7 @@ return (function(...)
 											fn_value(VM, R_1[2], R_1[3], R_1[4])
 											vm_1 = fn_value
 											while true do
-												-- [fix 11-08 E_world_misc] was `(78)()` (calls a number): the iterator is vm_1 (set in pc 3); sun rays off errored and never restored the defaults
+												 
 												t26635265_1, t26635266_1, t26635267_1 = vm_1()
 												if not t26635265_1 then
 													break
@@ -104364,19 +104577,19 @@ return (function(...)
 								rain_b.rate = 300
 								R[3] = {}
 								vV = R[1]
-								R[4] = R[118][192] -- K[192] = 0.80000000000000004
+								R[4] = R[118][192]  
 								table.move({ R[4], 0.8 }, 1, 2, 1, R[3])
 								rain_b.life = R[3]
 								rain_b.rot = 0
 								rain_b.rot_min = 0
 								rain_b.rot_speed = 0
 								rain_b.drag = 0
-								rain_b.accel = Vector3.new(R[118][1], R[118][1], R[118][1]) -- K[1] = 0
+								rain_b.accel = Vector3.new(R[118][1], R[118][1], R[118][1])  
 								rain_b.orientation = Enum.ParticleOrientation.FacingCameraWorldUp
-								rain_b.light_influence = R[118][1] -- K[1] = 0
-								rain_b.squash = R[118][1] -- K[1] = 0
+								rain_b.light_influence = R[118][1]  
+								rain_b.squash = R[118][1]  
 								rain_b.brightness = 1
-								rain_b.z_offset = R[118][1] -- K[1] = 0
+								rain_b.z_offset = R[118][1]  
 								rain_b.plate = true
 								rain_b.flat_size = true
 								R[3] = {}
@@ -104396,7 +104609,7 @@ return (function(...)
 								R[3] = {}
 								table.move({ 6, 11 }, 1, 2, 1, R[3])
 								rain_b.life = R[3]
-								rain_b.rot = R[118][109] -- K[109] = 360
+								rain_b.rot = R[118][109]  
 								rain_b.rot_speed = 22
 								rain_b.drag = 3.4
 								rain_b.accel = Vector3.new(0.6, -3.2, 0.25)
@@ -104420,7 +104633,7 @@ return (function(...)
 								rain_b.tint = Color3.fromRGB(235, 243, 255)
 								rain_b.texture = rain.Snowflake
 								rain_b.light = 0.35
-								rain_b.base = R[118][172] -- K[172] = 0.5
+								rain_b.base = R[118][172]  
 								R[3] = {}
 								table.move({ 14, 26 }, 1, 2, 1, R[3])
 								rain_b.speed = R[3]
@@ -104429,7 +104642,7 @@ return (function(...)
 								R[3] = {}
 								table.move({ 2.5, 4.5 }, 1, 2, 1, R[3])
 								rain_b.life = R[3]
-								rain_b.rot = R[118][109] -- K[109] = 360
+								rain_b.rot = R[118][109]  
 								rain_b.rot_speed = 65
 								rain_b.drag = 1.6
 								rain_b.accel = Vector3.new(11, -14, 4)
@@ -104437,7 +104650,7 @@ return (function(...)
 								R[4] = {}
 								R[4].texture = rain.Dot
 								R[4].size = 0.4
-								R[4].rate = R[118][68] -- K[68] = 1
+								R[4].rate = R[118][68]  
 								R[5] = {}
 								R[5].texture = rain.Droplet
 								R[5].size = 0.75
@@ -104472,7 +104685,7 @@ return (function(...)
 								fog.rot = 360
 								fog.rot_speed = 5
 								fog.drag = 5
-								fog.accel = Vector3.new(0.2, -0.15, R[118][36]) -- K[36] = 0.10000000000000001
+								fog.accel = Vector3.new(0.2, -0.15, R[118][36])  
 								r36_80.Fog = fog
 								fog = {}
 								fog.tint = Color3.fromRGB(225, 230, 240)
@@ -104488,7 +104701,7 @@ return (function(...)
 								table.move({ 9, 15 }, 1, 2, 1, R[3])
 								fog.life = R[3]
 								fog.rot = 360
-								fog.rot_speed = R[118][38] -- K[38] = 4
+								fog.rot_speed = R[118][38]  
 								fog.drag = 5.5
 								fog.accel = Vector3.new(0.15, -0.1, 0.1)
 								r36_80.Mist = fog
@@ -104500,7 +104713,7 @@ return (function(...)
 								R[3] = {}
 								table.move({ 0.35, 1.4 }, 1, 2, 1, R[3])
 								fog.speed = R[3]
-								fog.spread = R[118][99] -- K[99] = 12
+								fog.spread = R[118][99]  
 								fog.rate = 95
 								R[3] = {}
 								table.move({ 5, 9 }, 1, 2, 1, R[3])
@@ -104522,7 +104735,7 @@ return (function(...)
 								fog.spread = 25
 								fog.rate = 70
 								R[3] = {}
-								R[5] = R[118][137] -- K[137] = 10
+								R[5] = R[118][137]  
 								table.move({ 5, R[5] }, 1, 2, 1, R[3])
 								fog.life = R[3]
 								fog.rot = 360
@@ -104538,16 +104751,16 @@ return (function(...)
 								R[3] = {}
 								table.move({ 0.4, 1.6 }, 1, 2, 1, R[3])
 								fog.speed = R[3]
-								fog.spread = R[118][11] -- K[11] = 25
+								fog.spread = R[118][11]  
 								fog.rate = 55
 								R[3] = {}
-								R[5] = R[118][118] -- K[118] = 8
+								R[5] = R[118][118]  
 								table.move({ 4.5, R[5] }, 1, 2, 1, R[3])
 								fog.life = R[3]
 								fog.rot = 360
 								fog.rot_speed = 90
 								fog.drag = 2.6
-								fog.accel = Vector3.new(0.55, -1.4, R[118][2]) -- K[2] = 0.25
+								fog.accel = Vector3.new(0.55, -1.4, R[118][2])  
 								r36_80["Cherry Blossom"] = fog
 								fog = {}
 								fog.tint = Color3.fromRGB(180, 205, 255)
@@ -104562,10 +104775,10 @@ return (function(...)
 								R[3] = {}
 								table.move({ 0.55, 1.1 }, 1, 2, 1, R[3])
 								fog.life = R[3]
-								fog.rot = R[118][1] -- K[1] = 0
+								fog.rot = R[118][1]  
 								fog.rot_speed = 0
 								fog.drag = 0
-								fog.accel = Vector3.new(R[118][1], -42, R[118][1]) -- K[1] = 0
+								fog.accel = Vector3.new(R[118][1], -42, R[118][1])  
 								r36_80["Rain (Stylized)"] = fog
 								local flags_b_ref_k = flags_b
 								local c1260 = CELL(R, 118)
@@ -104621,7 +104834,7 @@ return (function(...)
 									local weather = world_weather_size.Weather
 									if not (weather) then
 										local r7_11 = Color3.new
-										local r5_32 = c1260[6][c1260[5]][68] -- K[68] = 1
+										local r5_32 = c1260[6][c1260[5]][68]  
 										local r3_44 = 1
 										local r4_59 = 1
 										local fn_value = r7_11
@@ -104686,7 +104899,7 @@ return (function(...)
 									local weather_mid = world_weather_size.weather_mid
 									if not (weather_mid) then
 										local r8_9 = Color3.new
-										local r5_31 = c1260[6][c1260[5]][68] -- K[68] = 1
+										local r5_31 = c1260[6][c1260[5]][68]  
 										local r3_40 = 1
 										local r4_54 = 1
 										local fn_value_b = r8_9
@@ -104696,7 +104909,7 @@ return (function(...)
 									local weather_end = c1261.weather_end
 									if not (weather_end) then
 										local r9_9 = Color3.new
-										local r3_39 = c1260[6][c1260[5]][68] -- K[68] = 1
+										local r3_39 = c1260[6][c1260[5]][68]  
 										local r4_53 = 1
 										local r5_30 = 1
 										local fn_value_c = r9_9
@@ -104748,7 +104961,7 @@ return (function(...)
 									table.move({ weather }, 1, 1, 1, vj_1)
 									b = b(unpack(vj_1, 1, vj_1.n))
 									r10_4 = ColorSequenceKeypoint.new
-									local r11_5 = c1260[6][c1260[5]][68] -- K[68] = 1
+									local r11_5 = c1260[6][c1260[5]][68]  
 									world_weather_size = Color3.new
 									world_weather_opacity = tint.R
 									weather = weather_end.R
@@ -104857,8 +105070,8 @@ return (function(...)
 										local fn_value_m = NumberSequence.new
 										local r31_2 = {}
 										local transparency = NumberSequenceKeypoint.new
-										local fn_value_n = c1260[6][c1260[5]][1] -- K[1] = 0
-										local fn_value_p = c1260[6][c1260[5]][68] -- K[68] = 1
+										local fn_value_n = c1260[6][c1260[5]][1]  
+										local fn_value_p = c1260[6][c1260[5]][68]  
 										local fn_value_q = transparency
 										fn_value_q = fn_value_q(fn_value_n, fn_value_p)
 										transparency = NumberSequenceKeypoint.new
@@ -104927,11 +105140,11 @@ return (function(...)
 									end
 									b = NumberRange.new
 									world_weather_size = r30.speed
-									world_weather_speed = c1260[6][c1260[5]][68] -- K[68] = 1
+									world_weather_speed = c1260[6][c1260[5]][68]  
 									world_weather_size = world_weather_size[world_weather_speed]
 									world_weather_speed = world_weather_size * r14
 									world_weather_size = r30.speed
-									world_weather_opacity = c1260[6][c1260[5]][40] -- K[40] = 2
+									world_weather_opacity = c1260[6][c1260[5]][40]  
 									world_weather_size = world_weather_size[world_weather_opacity]
 									world_weather_opacity = world_weather_size * r14
 									world_weather_size = b
@@ -104958,7 +105171,7 @@ return (function(...)
 									if not (world_weather_size) then
 										world_weather_size = 100
 									end
-									world_weather_speed = c1260[6][c1260[5]][31] -- K[31] = 100
+									world_weather_speed = c1260[6][c1260[5]][31]  
 									world_weather_size = world_weather_size / world_weather_speed
 									b = NumberRange.new
 									world_weather_speed = r30.life
@@ -104990,7 +105203,7 @@ return (function(...)
 									R_1[29].Drag = world_weather_opacity
 									accel = r30.accel
 									world_weather_size = Vector3.new
-									weather_mid = c1260[6][c1260[5]][68] -- K[68] = 1
+									weather_mid = c1260[6][c1260[5]][68]  
 									b = 1
 									world_weather_opacity = world_weather_size
 									weather = r14
@@ -105010,7 +105223,7 @@ return (function(...)
 										c1262.Squash = new(squash)
 										local brightness = c1263.brightness
 										if not (brightness) then
-											brightness = c1260[6][c1260[5]][68] -- K[68] = 1
+											brightness = c1260[6][c1260[5]][68]  
 										end
 										c1262.Brightness = brightness
 										local zOffset = c1263.z_offset
@@ -105027,9 +105240,9 @@ return (function(...)
 									end
 									world_weather_size(b)
 									world_weather_size = r30.plate
-									-- [fix 11-07] RECONSTRUCTED (was a junk error): plate emitters (sheet above the camera) emit downward
-									-- [fix 11-08 world_weather_sky] + the rest of the original tail (n2 lift pc 955 / 937): plate emitters are
-									-- LockedToPart, volume emitters fill the whole follow box
+									 
+									 
+									 
 									if world_weather_size then
 										pcall(function()
 											R_1[29].LockedToPart = true
@@ -105048,10 +105261,10 @@ return (function(...)
 								local flags_b_ref_m = flags_b
 								local c1268 = CELL(R, 118)
 								R[5] = function(...)
-									-- [fix 11-08 world_weather_sky] clean rewrite of visuals.apply_weather (same steps as the original, n2 lift
-									-- pc 26..29). The lifted body lost the per-layer loop: start index came out as junk (vm_1 = 109), the exit
-									-- path then did `vm_1 = vP_1[8]` on nil -> "attempt to index nil with number" (console 11-08, pre_close:66879)
-									-- every time weather was switched on with a layered type (Rain, Snow = the default, Blizzard).
+									 
+									 
+									 
+									 
 									local state, flags, defs = c1265, flags_b_ref_m, r36_80
 									if state.weather_follow then
 										pcall(function()
@@ -105135,9 +105348,9 @@ return (function(...)
 								local c1273 = r249
 								local flags_b_ref_n = flags_b
 								visuals.retune_weather = function(...)
-									-- [fix 11-08 world_weather_sky] clean rewrite of visuals.retune_weather: the lifted loop called `(197)()`
-									-- (a number) instead of the generic-for iterator -> "attempt to call a number value" on every weather slider /
-									-- colour change while weather was on. Original = n2 lift retune_weather (re-tune every emitter of the root).
+									 
+									 
+									 
 									local root = c1273.weather_root
 									local def = root and r36_80[flags_b_ref_n.world_weather_type]
 									if not def then
@@ -105218,7 +105431,7 @@ return (function(...)
 										if not (num) then
 											num = 20
 										end
-										lighting_ref.ShadowSoftness = clamp(num / 100, 0, c1282[6][c1282[5]][68]) -- K[68] = 1
+										lighting_ref.ShadowSoftness = clamp(num / 100, 0, c1282[6][c1282[5]][68])  
 									else
 										lighting.ShadowSoftness = 0.2
 									end
@@ -105247,7 +105460,7 @@ return (function(...)
 												end
 												local sound_b = Instance.new("Sound")
 												sound_b.Name = "\000"
-												sound_b.Looped = c1285[6][c1285[5]][85] -- K[85] = true
+												sound_b.Looped = c1285[6][c1285[5]][85]  
 												sound_b.Parent = sound_host()
 												c1283.ambience = sound_b
 												sound = sound_b
@@ -105255,7 +105468,7 @@ return (function(...)
 											local sound_id = "rbxassetid://" .. r10
 											if sound.SoundId ~= sound_id then
 												do
-													sound.TimePosition = c1285[6][c1285[5]][1] -- K[1] = 0
+													sound.TimePosition = c1285[6][c1285[5]][1]  
 													sound.SoundId = sound_id
 													local delay = task.delay
 													local instance = sound
@@ -105275,7 +105488,7 @@ return (function(...)
 											if not num then
 												num = 50
 											end
-											sound.Volume = clamp(num / 100, c1285[6][c1285[5]][1], 3) -- K[1] = 0
+											sound.Volume = clamp(num / 100, c1285[6][c1285[5]][1], 3)  
 											sound.Playing = true
 										end
 									else
@@ -105317,7 +105530,7 @@ return (function(...)
 									local R_1 = {}
 									local vG_1, vW_1, vq_1, vs_1 = nil, 2771544630, nil, nil
 									local r13 = {}
-									local r10_5 = c1289[6][c1289[5]][13] -- K[13] = false
+									local r10_5 = c1289[6][c1289[5]][13]  
 									local r6_19 = #fog_ref
 									vq_1 = 1
 									vs_1 = r6_19 + 0
@@ -105368,7 +105581,7 @@ return (function(...)
 												r7_9 = "0"
 											end
 										end
-										local r8_5 = c1289[6][c1289[5]][68] -- K[68] = 1
+										local r8_5 = c1289[6][c1289[5]][68]  
 										vq_1 = 1
 										vs_1 = 6
 										vG_1 = r8_5 - vq_1
@@ -105427,10 +105640,10 @@ return (function(...)
 								local rain_ref = rain
 								local c1299 = r6_83
 								R[3].apply_skybox = function(...)
-									-- [fix 11-08 world_weather_sky] clean rewrite of visuals.apply_skybox (same steps as the original, n2 lift
-									-- pc 13..188). The lifted body walked Lighting's children with `(197)()` (calls a number) -> "attempt to call a
-									-- number value" right after the old sky was destroyed, and its face loop started at the junk index 198, so no
-									-- face was ever set. Custom skybox, star count, show sun & moon, sun size and moon size all go through here.
+									 
+									 
+									 
+									 
 									local state, flags = c1293, flags_b_ref_w
 									if state.sky_applying then
 										local at = state.sky_applying_at or 0
@@ -105501,10 +105714,10 @@ return (function(...)
 								local fn_value_22 = is_a
 								local c1306 = CELL(R, 118)
 								visuals.guard_skybox = function(...)
-									-- [fix 11-08 world_weather_sky] clean rewrite of visuals.guard_skybox (original = n2 lift guard_skybox). The
-									-- lifted ChildAdded handler kept a Luraph opaque-predicate trap on the "foreign Sky added" path
-									-- (pc_2 59 -> 54/63, `if K[85] then pc_2 = 63` = endless loop): the client hung as soon as the map added its own
-									-- Sky while the custom skybox was on.
+									 
+									 
+									 
+									 
 									local state, flags = c1301, flags_b_ref_x
 									if state.sky_added then
 										state.sky_added:Disconnect()
@@ -105515,7 +105728,7 @@ return (function(...)
 									state.sky_added = nil
 									state.sky_removed = nil
 									if not flags.world_skybox_enabled then
-										-- custom skybox just went off: the map's sky is back, re-apply "show sun & moon" on it (see apply_sky_disables)
+										 
 										if flags.world_sky_celestial == true then
 											task.defer(function()
 												pcall(visuals.apply_sky_disables)
@@ -105562,25 +105775,25 @@ return (function(...)
 								local c1310 = r249
 								local terrain_ref = terrain
 								visuals.apply_sky_disables = function(...)
-									-- [fix 11-08 world_weather_sky] visuals.apply_sky_disables, original logic (n2 lift) + "show sun & moon" on the
-									-- map's own sky. The toggle only ever touched the custom skybox, so with "custom skybox" off it did nothing. Now,
-									-- with the custom skybox off, it forces CelestialBodiesShown (+ the sun / moon size sliders) on the map's Sky.
-									-- Every property is only written while it is overridden (sky disable entry / forced sun & moon) and written back
-									-- to the map's own value (cached per instance, re-read while not overridden) once the override goes away, so
-									-- turning things off restores the map cleanly and refreshes never clobber what the map set.
+									 
+									 
+									 
+									 
+									 
+									 
 									local world_skybox_disable = flags_b_ref_y.world_skybox_disable
 									disabled = function(name)
 										return type(world_skybox_disable) == "table" and table.find(world_skybox_disable, name) ~= nil
 									end
 									local forced = (not flags_b_ref_y.world_skybox_enabled) and flags_b_ref_y.world_sky_celestial == true
-									c1310.sky_put_busy = nil -- [fix 11-08 p3] a write that threw in an earlier call must not leave the flag set
+									c1310.sky_put_busy = nil  
 									local function put(obj, prop, cache_key, over_key, override, fresh)
 										if fresh or not c1310[over_key] or c1310[cache_key] == nil then
 											c1310[cache_key] = obj[prop]
 										end
-										-- [fix 11-08 p3] own writes are flagged (sky_put_busy) and the value the engine really stored is kept in
-										-- <over_key>_want, so the in-place watcher below can tell our writes from the game's (float sizes read back
-										-- rounded, StarCount as an integer)
+										 
+										 
+										 
 										if override ~= nil then
 											c1310.sky_put_busy = true
 											obj[prop] = override
@@ -105626,9 +105839,9 @@ return (function(...)
 											override = math.clamp(tonumber(flags_b_ref_y.world_sky_moon_size) or 11, 0, 360)
 										end
 										put(sky_disable_target, "MoonAngularSize", "sky_moon_size", "sky_moon_over", override, fresh)
-										-- [fix 11-08 p3] a map Sky with a blank sun / moon texture shows nothing even with CelestialBodiesShown on.
-										-- While forced, a blank one gets Roblox's default texture; put() writes the map's own value back when the force
-										-- ends. The blank check reads the map's cached value while overridden, so refreshes do not flip-flop.
+										 
+										 
+										 
 										local function blank(id) return id == nil or id == "" or id == "rbxassetid://0" end
 										local shown = forced and not disabled("celestial bodies")
 										override = nil
@@ -105654,10 +105867,10 @@ return (function(...)
 										end
 										put(clouds_target, "Enabled", "clouds_enabled", "clouds_over", override, fresh)
 									end
-									-- [fix 11-08 p3] the game can also rewrite the same Sky in place (no ChildAdded), e.g. Rivals' lighting on a map /
-									-- round change. Same pattern as the hub's own Lighting overrides (GetPropertyChangedSignal + `original`): while a Sky
-									-- property is overridden, a write by the game becomes the map's value (put() restores that one on switch-off) and the
-									-- override is re-applied once (deferred, coalesced). The watcher exists only while something on this Sky is overridden.
+									 
+									 
+									 
+									 
 									if sky_disable_target ~= nil and (c1310.sky_star_over or c1310.sky_celestial_over or c1310.sky_sun_over or c1310.sky_moon_over or c1310.sky_sun_tex_over or c1310.sky_moon_tex_over) and true or false then
 										if c1310.sky_prop_watch_target ~= sky_disable_target or not c1310.sky_prop_watch or not c1310.sky_prop_watch.Connected then
 											if c1310.sky_prop_watch then
@@ -105684,7 +105897,7 @@ return (function(...)
 													end
 													c1310[key[1]] = now
 												elseif not (key[3] and (now == "" or now == "rbxassetid://0")) then
-													-- not overridden: only a texture the game blanks needs a look (the force puts the default on it)
+													 
 													return
 												end
 												if not c1310.sky_reforce_queued then
@@ -105704,7 +105917,7 @@ return (function(...)
 										c1310.sky_prop_watch = nil
 										c1310.sky_prop_watch_target = nil
 									end
-									-- keep "show sun & moon" on across map changes (the map swaps its Sky / LightingController); drop it when not forced
+									 
 									if forced and not c1310.sky_celestial_watch then
 										c1310.sky_celestial_watch = lighting.ChildAdded:Connect(function(instance)
 											if instance:IsA("Sky") or instance.Name == "LightingController" then
@@ -105817,7 +106030,7 @@ return (function(...)
 									end
 								end
 								visuals.apply_custom_lighting = function(...)
-									-- [fix 11-07] the lifted for-loop had a junk constant index (86) and never advanced -> applied nothing
+									 
 									for number2 = 1, #LIGHTING_OVERRIDES do
 										apply_lighting_override(LIGHTING_OVERRIDES[number2])
 									end
@@ -105878,14 +106091,14 @@ return (function(...)
 								pcall(function()
 									lib.notifications:create_notification({
 										name = "sleepy.gg",
-										info = "sleepy lifetime", -- [sleepy] was the deobfuscator's own ad
+										info = "sleepy lifetime",  
 										lifetime = 10,
 									})
 								end)
 							end, r213)
 							pcall(function()
-								if R[156].items["close button"] then return end -- [sleepy] phones: keep "toggle ui"
-								R[156].items.other_info.Text = '<font color="rgb(72, 72, 73)">sleepy.gg - </font>sleepy lifetime' -- [sleepy]
+								if R[156].items["close button"] then return end  
+								R[156].items.other_info.Text = '<font color="rgb(72, 72, 73)">sleepy.gg - </font>sleepy lifetime'  
 							end)
 							clone_b = keybind_list
 							if not clone_b then
@@ -105925,7 +106138,7 @@ return (function(...)
 													else
 													end
 												end
-											end -- K[193] = "table"
+											end  
 											do return r34 end
 										end
 									end
@@ -106238,7 +106451,7 @@ return (function(...)
 										continue
 									end
 									local unpack = table.unpack
-									local r11 = c1505[6][c1505[5]][68] -- K[68] = 1
+									local r11 = c1505[6][c1505[5]][68]  
 									local r12 = #tabs
 									do return unpack(r10, r11, r12) end
 								end
@@ -106281,7 +106494,7 @@ return (function(...)
 									local r12_5 = {}
 									r12_5.name = r5_6.name
 									r12_5.flag = r5_6.flag
-									r12_5.width = c1506[6][c1506[5]][31] -- K[31] = 100
+									r12_5.width = c1506[6][c1506[5]][31]  
 									r12_5.items = items
 									r6 = 280285242
 									r12_5.seperator = false
@@ -106302,12 +106515,12 @@ return (function(...)
 									r3 = r10_11
 									local config_flags = c1507.config_flags
 									if not config_flags then
-										-- [fix 11-07] text-list fallback path missing; was an endless loop
+										 
 										do return r3, r10_11 end
 									end
 									local fn_value_c = c1507.config_flags[r5_6.flag]
 									if not fn_value_c then
-										-- [fix 11-07] text-list fallback path missing; was an endless loop
+										 
 										do return r3, r10_11 end
 									end
 									local config_flags_b = c1507.config_flags
@@ -106357,7 +106570,7 @@ return (function(...)
 									r12_3.default = ""
 									local placeholder = r5_6.placeholder
 									if not placeholder then
-										-- [fix 11-07] text-list fallback path missing; was an endless loop
+										 
 										do return r3, placeholder end
 									end
 									r12_3.placeholder = placeholder
@@ -106368,12 +106581,12 @@ return (function(...)
 									local r2_7 = fn_value_d(r10)
 									local r2_6 = r2_7 == "table"
 									if not r2_6 then
-										-- [fix 11-07] text-list fallback path missing; was an endless loop
+										 
 										do return r3, r10 end
 									end
 									local fn_value_e = type
 									local r2_4 = fn_value_e(r10.items)
-									local r2_3 = r2_4 == c1506[6][c1506[5]][193] -- K[193] = "table"
+									local r2_3 = r2_4 == c1506[6][c1506[5]][193]  
 									if not r2_3 then
 										local r4 = r3
 										do return r4, r10 end
@@ -106392,8 +106605,8 @@ return (function(...)
 											text = ""
 										end
 										local text2 = tostring(text)
-										-- [fix 11-08 F_tabs_character_settings] the handler was cut after the trim (result dropped): append the typed line to the
-										-- list if new, refresh the multi dropdown (R_1[7] = refresh_options + set), clear the box (n2 linked 63500-63520)
+										 
+										 
 										local name = text2:match("^%s*(.-)%s*$")
 										if name ~= "" then
 											local list = items
@@ -106930,7 +107143,7 @@ return (function(...)
 								r180_115.max = 85
 								r180_115.default = 50
 								r180_115.suffix = ""
-								tabs_b = R[118][85] -- K[85] = true
+								tabs_b = R[118][85]  
 								r180_115.seperator = tabs_b
 								toggle = R[3]
 								toggle = toggle(r179_8, r180_115)
@@ -106953,7 +107166,7 @@ return (function(...)
 							r182_37.type = "toggle"
 							r182_37.name = "anti flash"
 							r182_37.flag = "AntiFlash"
-							r182_37.default = R[118][13] -- K[13] = false
+							r182_37.default = R[118][13]  
 							R[5].AntiFlash = clone_b(R[181], r182_37)
 							R[5] = ui_refs
 							R[181] = R[26]
@@ -106978,7 +107191,7 @@ return (function(...)
 							clone_b.type = "toggle"
 							clone_b.name = "no bobbing"
 							clone_b.flag = "NoBobbing"
-							clone_b.default = R[118][13] -- K[13] = false
+							clone_b.default = R[118][13]  
 							R[33](R[34], clone_b)
 							R[34] = r167_2
 							R[33] = r167_2.toggle
@@ -106995,7 +107208,7 @@ return (function(...)
 							r182_37.type = "toggle"
 							r182_37.name = "ignore protected"
 							r182_37.flag = "IsInvincible"
-							r182_37.default = R[118][13] -- K[13] = false
+							r182_37.default = R[118][13]  
 							R[5].targeting_ignore_protected = clone_b(R[181], r182_37)
 							R[5] = ui_refs
 							R[181] = r168
@@ -107007,7 +107220,7 @@ return (function(...)
 							R[33] = {}
 							table.move({ "blocked by riot shield", "katana deflecting" }, 1, 2, 1, R[33])
 							r182_37.items = R[33]
-							r182_37.seperator = R[118][85] -- K[85] = true
+							r182_37.seperator = R[118][85]  
 							r182_37.multi = true
 							R[33] = {}
 							table.move({ "katana deflecting" }, 1, 1, 1, R[33])
@@ -107021,7 +107234,7 @@ return (function(...)
 							r182_37.name = "disable on flash"
 							r182_37.flag = "targeting_disableflash"
 							r182_37.default = false
-							r182_37.seperator = R[118][85] -- K[85] = true
+							r182_37.seperator = R[118][85]  
 							R[5].targeting_disableflash = clone_b(R[181], r182_37)
 							R[5] = ui_refs
 							R[181] = r168
@@ -107078,7 +107291,7 @@ return (function(...)
 							r182_37.type = "toggle"
 							r182_37.name = "enabled"
 							r182_37.flag = "AntiAim_enabled"
-							r182_37.default = R[118][13] -- K[13] = false
+							r182_37.default = R[118][13]  
 							R[5].antiaim_enabled = clone_b(R[181], r182_37)
 							R[34] = R[24]
 							R[33] = R[24].keybind
@@ -107130,8 +107343,8 @@ return (function(...)
 								body_angular_velocity.MaxTorque = Vector3.new(4000, 4000, 4000)
 								body_angular_velocity.AngularVelocity = Vector3.new(100, 100, 100)
 								body_angular_velocity.P = 5000
-								-- [fix ragebot] RECONSTRUCTED (was UNRESOLVED "register index unknown"; n2 breaks one step earlier): parent the spinner
-								-- to the HumanoidRootPart (R_1[22]); before, "rapid body" never spun and every enable threw
+								 
+								 
 								body_angular_velocity.Parent = humanoid_root_part
 								do return end
 							end
@@ -107143,7 +107356,7 @@ return (function(...)
 							clone_b.flag = "pitch_type"
 							clone_b.width = 100
 							local items_c = {}
-							R[55] = R[118][53] -- K[53] = "Down"
+							R[55] = R[118][53]  
 							CLOSEK(R, 53)
 							R[53] = "None"
 							CLOSEK(R, 54)
@@ -107196,8 +107409,8 @@ return (function(...)
 								R[57] = "Sway"
 								table.move({ R[53], R[54], R[55], R[56], R[57], "Jitter", "Chaos", "Block" }, 1, 8, 1, items_d)
 								toggle_b.items = items_d
-								toggle_b.seperator = R[118][13] -- K[13] = false
-								toggle_b.multi = R[118][13] -- K[13] = false
+								toggle_b.seperator = R[118][13]  
+								toggle_b.multi = R[118][13]  
 								toggle_b.default = "None"
 								toggle_b.callback = function(...)
 									apply_antiaim_preset((...))
@@ -107211,8 +107424,8 @@ return (function(...)
 								toggle_b.width = 100
 								items_d = {}
 								CLOSEK(R, 62)
-								R[62] = R[118][102] -- K[102] = "Custom"
-								R[63] = R[118][47] -- K[47] = "Block"
+								R[62] = R[118][102]  
+								R[63] = R[118][47]  
 								CLOSEK(R, 53)
 								R[53] = "None"
 								CLOSEK(R, 54)
@@ -107259,7 +107472,7 @@ return (function(...)
 								toggle_b.flag = "custom_yaw_angle"
 								toggle_b.min = -180
 								toggle_b.max = 180
-								toggle_b.default = R[118][81] -- K[81] = 180
+								toggle_b.default = R[118][81]  
 								toggle_b.suffix = "\194\176"
 								toggle_b.half = true
 								R[33](R[34], toggle_b)
@@ -107268,11 +107481,11 @@ return (function(...)
 								toggle_b = {}
 								toggle_b.name = "custom pitch angle"
 								toggle_b.flag = "custom_pitch_angle"
-								toggle_b.min = -R[118][81] -- K[81] = 180
+								toggle_b.min = -R[118][81]  
 								toggle_b.max = 180
 								toggle_b.default = 90
 								toggle_b.suffix = "\194\176"
-								toggle_b.half = R[118][85] -- K[85] = true
+								toggle_b.half = R[118][85]  
 								R[33](R[34], toggle_b)
 								R[5] = ui_refs
 								R[181] = R[4]
@@ -107329,7 +107542,7 @@ return (function(...)
 								toggle_b.flag = "anim_speed"
 								toggle_b.min = 0
 								toggle_b.max = 10
-								toggle_b.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								toggle_b.decimal = R[118][36]  
 								toggle_b.default = 1
 								R[33](R[34], toggle_b)
 								R[34] = R[4]
@@ -107337,7 +107550,7 @@ return (function(...)
 								toggle_b = {}
 								toggle_b.name = "start"
 								toggle_b.flag = "anim_start"
-								toggle_b.half = R[118][85] -- K[85] = true
+								toggle_b.half = R[118][85]  
 								toggle_b.min = 0
 								toggle_b.max = 100
 								toggle_b.default = 0
@@ -107349,7 +107562,7 @@ return (function(...)
 								toggle_b.name = "end"
 								toggle_b.flag = "anim_end"
 								toggle_b.half = true
-								toggle_b.min = R[118][1] -- K[1] = 0
+								toggle_b.min = R[118][1]  
 								toggle_b.max = 100
 								toggle_b.default = 100
 								toggle_b.suffix = "%"
@@ -107363,9 +107576,9 @@ return (function(...)
 								r182_27.default = Config.Legit.SilentAim.Enabled
 								r182_27.callback = function(...)
 									Config.Legit.SilentAim.Enabled = (...)
-									-- [fix silent_aim] the UI lib's toggle.set calls this WITHOUT pcall, before it re-applies the keybind
-									-- (bound_key.apply_owner) and animates the switch: an error here left the switch drawn OFF while the flag
-									-- was ON and the key not re-applied (console 11-08: InstallSilentAim error from this callback)
+									 
+									 
+									 
 									if sync_silent_offsets then
 										local ok, err = pcall(sync_silent_offsets)
 										if not ok then
@@ -107469,7 +107682,7 @@ return (function(...)
 								CLOSEK(R, 44)
 								R[44] = {}
 								R[44].flag = "silent_aim_range_color3"
-								R[33] = Color3.new(R[118][68], 1, 1) -- K[68] = 1
+								R[33] = Color3.new(R[118][68], 1, 1)  
 								R[44].color = R[33]
 								R[33] = function(...)
 									Config.Silent.FieldOfViewColor3 = (...)
@@ -107515,8 +107728,8 @@ return (function(...)
 								toggle_b = toggle_b.colorpicker
 								r182_27 = {}
 								r182_27.flag = "FilledFov_Color2"
-								r182_27.color = Color3.fromRGB(30, 40, R[118][39]) -- K[39] = 90
-								r182_27.alpha = R[118][68] -- K[68] = 1
+								r182_27.color = Color3.fromRGB(30, 40, R[118][39])  
+								r182_27.alpha = R[118][68]  
 								r182_27.callback = function(...)
 									local filled_fov_color2, filled_fov_alpha2
 									filled_fov_color2, filled_fov_alpha2 = ...
@@ -107530,8 +107743,8 @@ return (function(...)
 								r182_27.name = "hitchance"
 								r182_27.flag = "silent_hitchance"
 								r182_27.min = 1
-								r182_27.max = R[118][31] -- K[31] = 100
-								r182_27.default = R[118][31] -- K[31] = 100
+								r182_27.max = R[118][31]  
+								r182_27.default = R[118][31]  
 								r182_27.suffix = "%"
 								silent_hitchance = toggle_b(R[181], r182_27)
 								R[181] = r7_605
@@ -107551,7 +107764,7 @@ return (function(...)
 								table.move({ R[45], R[46], R[47], R[48], "Solid" }, 1, 5, 1, R[44])
 								r182_27.items = R[44]
 								r182_27.seperator = false
-								r182_27.multi = R[118][13] -- K[13] = false
+								r182_27.multi = R[118][13]  
 								r182_27.default = "Inner Fade"
 								fov_fill_style = toggle_b(R[181], r182_27)
 								R[181] = r7_605
@@ -107559,7 +107772,7 @@ return (function(...)
 								r182_27 = {}
 								r182_27.name = "fill speed"
 								r182_27.flag = "fov_fill_speed"
-								r182_27.min = R[118][137] -- K[137] = 10
+								r182_27.min = R[118][137]  
 								r182_27.max = 400
 								r182_27.default = 100
 								r182_27.suffix = "%"
@@ -107595,7 +107808,7 @@ return (function(...)
 								CLOSEK(R, 44)
 								R[44] = {}
 								R[44].flag = "fov_outline_color2"
-								R[33] = Color3.new(R[118][1], 0, 0) -- K[1] = 0
+								R[33] = Color3.new(R[118][1], 0, 0)  
 								R[44].color = R[33]
 								R[33] = function(...)
 									Config.Silent.OutlineColor2 = (...)
@@ -107608,7 +107821,7 @@ return (function(...)
 								CLOSEK(R, 44)
 								R[44] = {}
 								R[44].flag = "fov_outline_color3"
-								R[33] = Color3.new(R[118][1], R[118][1], 0) -- K[1] = 0
+								R[33] = Color3.new(R[118][1], R[118][1], 0)  
 								R[44].color = R[33]
 								R[33] = function(...)
 									Config.Silent.OutlineColor3 = (...)
@@ -107633,7 +107846,7 @@ return (function(...)
 								r182_27.name = "lerp"
 								r182_27.flag = "fov_lerp"
 								r182_27.min = 1
-								r182_27.max = R[118][31] -- K[31] = 100
+								r182_27.max = R[118][31]  
 								r182_27.default = 100
 								r182_27.suffix = "%"
 								R[4].fov_lerp = toggle_b(R[181], r182_27)
@@ -107666,7 +107879,7 @@ return (function(...)
 								r182_27.min = 1
 								r182_27.max = 200
 								r182_27.decimal = 0.1
-								r182_27.default = R[118][137] -- K[137] = 10
+								r182_27.default = R[118][137]  
 								r182_27.suffix = " rps"
 								R[4].fov_rotation_speed = toggle_b(R[181], r182_27)
 								R[4] = ui_refs
@@ -107726,12 +107939,12 @@ return (function(...)
 								local c1499 = r213
 								toggle_b = function(...)
 									if not ((fn_value_b(4339)) < 6091) then
-										-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+										 
 										do return end
 									end
 									local false_
 									if flags_b_ref_24.silent_aim_enabled then
-										false_ = c1498[6][c1498[5]][85] -- K[85] = true
+										false_ = c1498[6][c1498[5]][85]  
 										if not (false_) then
 											false_ = false
 										end
@@ -107759,7 +107972,7 @@ return (function(...)
 									set_element_visible3(offsetY2, false_3)
 									local set_element_visible4 = set_element_visible
 									local offsetZ2 = offsetZ
-									-- [fix A_aim_camera] n2 lift: range z hides with "random offsets" like x/y; random min/max only show with it
+									 
 									set_element_visible4(offsetZ2, false_2)
 									set_element_visible(ui_refs.random_offset_min, (false_ and result) and true or false)
 									set_element_visible(ui_refs.random_offset_max, (false_ and result) and true or false)
@@ -107777,7 +107990,7 @@ return (function(...)
 								r182_27.min = -100
 								r182_27.max = 100
 								r182_27.decimal = 1
-								r182_27.default = R[118][1] -- K[1] = 0
+								r182_27.default = R[118][1]  
 								offsetX = toggle_b(R[181], r182_27)
 								R[181] = r7_605
 								toggle_b = r7_605.slider
@@ -107794,7 +108007,7 @@ return (function(...)
 								r182_27 = {}
 								r182_27.name = "tp v2 range z"
 								r182_27.flag = "offsetZ"
-								r182_27.min = -R[118][31] -- K[31] = 100
+								r182_27.min = -R[118][31]  
 								r182_27.max = 100
 								r182_27.decimal = 1
 								r182_27.default = -5
@@ -107805,7 +108018,7 @@ return (function(...)
 								r182_27 = {}
 								r182_27.name = "random min"
 								r182_27.flag = "random_offset_min"
-								r182_27.min = -R[118][31] -- K[31] = 100
+								r182_27.min = -R[118][31]  
 								r182_27.max = 100
 								r182_27.decimal = 1
 								r182_27.default = -8
@@ -107818,7 +108031,7 @@ return (function(...)
 								r182_27.flag = "random_offset_max"
 								r182_27.min = -100
 								r182_27.max = 100
-								r182_27.decimal = R[118][68] -- K[68] = 1
+								r182_27.decimal = R[118][68]  
 								r182_27.default = 8
 								r182_27.seperator = true
 								R[4].random_offset_max = toggle_b(R[181], r182_27)
@@ -107859,7 +108072,7 @@ return (function(...)
 								local r192_72 = {}
 								r192_72.name = "shooting method"
 								r192_72.flag = "wallbang_method"
-								r192_72.width = R[118][31] -- K[31] = 100
+								r192_72.width = R[118][31]  
 								local items_e = {}
 								table.move({ "Classic V1", "Teleport V2" }, 1, 2, 1, items_e)
 								r192_72.items = items_e
@@ -107877,10 +108090,10 @@ return (function(...)
 									if not flags_b_ref_25.FakePosition then
 										do return end
 									end
-									getgenv().fake_v2_handoff = c1504[6][c1504[5]][40] -- K[40] = 2
+									getgenv().fake_v2_handoff = c1504[6][c1504[5]][40]  
 									local god_original_pos = getgenv().GodOriginalPos
-									-- [fix silent_aim] was error("UNRESOLVED: bit32 on None"); n2 lift: put the real root back on the
-									-- fake-position origin before Teleport V2 takes over
+									 
+									 
 									local character = local_player.Character
 									local root = character and character:FindFirstChild("HumanoidRootPart")
 									if god_original_pos and root then
@@ -107939,8 +108152,8 @@ return (function(...)
 							R[35] = RANDOM_OFFSETS_OPTION
 							table.move({ R[34], R[35] }, 1, 2, 1, R[33])
 							r192_69.items = R[33]
-							r192_69.seperator = R[118][13] -- K[13] = false
-							r192_69.multi = R[118][85] -- K[85] = true
+							r192_69.seperator = R[118][13]  
+							r192_69.multi = R[118][85]  
 							r192_69.default = {}
 							r192_69.callback = function(...)
 								if sync_silent_offsets then
@@ -108058,7 +108271,7 @@ return (function(...)
 													if not num then
 														num = 75
 													end
-													local r6_2 = clamp(num, 0, 100) / c1528[6][c1528[5]][31] -- K[31] = 100
+													local r6_2 = clamp(num, 0, 100) / c1528[6][c1528[5]][31]  
 													local scythe_dash_enabled = flags_b_ref_26.scythe_dash_enabled
 													if scythe_dash_enabled then
 														scythe_dash_enabled = r15_2.DashCooldown * (1 - r6_2)
@@ -108087,7 +108300,7 @@ return (function(...)
 										end
 										break
 									end
-									-- [fix 11-08 B_gunmods_esp] ItemLibrary.Items loop exhausted (n2: return); was a junk self-loop error
+									 
 									do return end
 								end
 								R[4] = r167_2
@@ -108186,8 +108399,8 @@ return (function(...)
 								r192_68 = {}
 								r192_68.name = "dash cooldown reduction"
 								r192_68.flag = "scythe_dash_reduction"
-								r192_68.min = R[118][1] -- K[1] = 0
-								r192_68.max = R[118][31] -- K[31] = 100
+								r192_68.min = R[118][1]  
+								r192_68.max = R[118][31]  
 								r192_68.default = 75
 								r192_68.suffix = "%"
 								r192_68.seperator = true
@@ -108212,7 +108425,7 @@ return (function(...)
 							R[5].type = "toggle"
 							R[5].name = "always backstab"
 							R[5].flag = "exploits_always_backstab"
-							R[5].default = R[118][13] -- K[13] = false
+							R[5].default = R[118][13]  
 							clone_b(R[4], R[5])
 							R[4] = r167_2
 							clone_b = r167_2.toggle
@@ -108232,7 +108445,7 @@ return (function(...)
 							table.move({ "explode on impact", "explode on throw", "remove fuse" }, 1, 3, 1, R[33])
 							R[5].items = R[33]
 							R[5].seperator = false
-							R[5].multi = R[118][85] -- K[85] = true
+							R[5].multi = R[118][85]  
 							R[5].default = {}
 							R[5].callback = function(...)
 								local arg = ...
@@ -108248,7 +108461,7 @@ return (function(...)
 							R[5].flag = "firerate_multiplier"
 							R[5].min = 1
 							R[5].max = 10
-							R[5].decimal = R[118][36] -- K[36] = 0.10000000000000001
+							R[5].decimal = R[118][36]  
 							R[5].default = 1
 							R[5].callback = function(...)
 								apply_gun_mods()
@@ -108256,7 +108469,7 @@ return (function(...)
 							clone_b(R[4], R[5])
 							clone_b = ui_refs
 							if not clone_b then
-								-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+								 
 								clone_b = {}
 							end
 							ui_refs = clone_b
@@ -108264,7 +108477,7 @@ return (function(...)
 							clone_b = Config.Silent
 							clone_b = clone_b.FilledFOVColor1
 							if not clone_b then
-								-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+								 
 								clone_b = Color3.fromRGB(120, 170, 255)
 							end
 							R[5].FilledFOVColor1 = clone_b
@@ -108273,17 +108486,17 @@ return (function(...)
 							clone_b = clone_b.FilledFOVColor2
 							if not clone_b then
 								R[4] = Color3.fromRGB
-								R[36] = R[118][39] -- K[39] = 90
+								R[36] = R[118][39]  
 								R[34] = 30
 								R[35] = 40
-								-- [fix p3 G24] default-creation branch (n2 10388): Config.Silent.FilledFOVColor2 = fromRGB(30, 40, 90) (was a self-loop cut: main died here)
+								 
 								clone_b = R[4](R[34], R[35], R[36])
 							end
 							R[5].FilledFOVColor2 = clone_b
 							clone_b = Config.Silent
 							R[5] = Config.Silent.FilledFOVAlpha
 							if not R[5] then
-								-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+								 
 								R[5] = 0.65
 							end
 							clone_b.FilledFOVAlpha = R[5]
@@ -108298,7 +108511,7 @@ return (function(...)
 							clone_b = Config.Aimbot
 							clone_b = clone_b.FilledFOVColor2
 							if not clone_b then
-								clone_b = Color3.fromRGB(30, 40, R[118][39]) -- K[39] = 90
+								clone_b = Color3.fromRGB(30, 40, R[118][39])  
 							end
 							R[5].FilledFOVColor2 = clone_b
 							clone_b = Config.Aimbot
@@ -108318,10 +108531,10 @@ return (function(...)
 							R[4].aimbot_enabled = clone_b(R[191], r192_69)
 							clone_b = IsMobileDevice
 							if clone_b then
-								-- [sleepy] was an unlifted junk path (block 31699): the menu build stopped here on every touch device, so the
-								-- script never loaded on mobile (Delta). This is the original's mobile branch, as the n2 lift of the same hub
-								-- decoded it (lift_n2 P5294 block 9223; its width constant K[175] is 100): a phone gets this choice instead of
-								-- the aimlock key, and the per-frame aimlock reads it ("Always", or "Aiming" = while the weapon aims)
+								 
+								 
+								 
+								 
 								ui_refs.aimlock_trigger = R[14]:dropdown({ name = "aimlock trigger", flag = "aimlock_trigger", width = 100, items = { "Aiming", "Always" }, seperator = false, multi = false, default = "Aiming" })
 							end
 							R[4] = R[14]
@@ -108336,7 +108549,7 @@ return (function(...)
 							aimbot_visualise_range.callback = function(...)
 								Config.Aimlock.AimLockActive = (...)
 							end
-							if not clone_b then -- [sleepy] the original's mobile branch goes past the key (block 9223 -> 7347)
+							if not clone_b then  
 								R[3](R[4], aimbot_visualise_range)
 							end
 							R[4] = ui_refs
@@ -108373,7 +108586,7 @@ return (function(...)
 							r192_64.type = "toggle"
 							r192_64.name = "delay position"
 							r192_64.flag = "aimbot_delay_position"
-							r192_64.default = R[118][13] -- K[13] = false
+							r192_64.default = R[118][13]  
 							R[4].aimbot_delay_position = R[3](R[191], r192_64)
 							R[4] = ui_refs
 							R[191] = R[14]
@@ -108381,7 +108594,7 @@ return (function(...)
 							r192_64 = {}
 							r192_64.name = "x smooth"
 							r192_64.flag = "aimbot_x_smooth"
-							r192_64.min = R[118][68] -- K[68] = 1
+							r192_64.min = R[118][68]  
 							r192_64.max = 100
 							r192_64.default = 100
 							r192_64.suffix = "%"
@@ -108404,10 +108617,10 @@ return (function(...)
 							r192_64.name = "jump smoothing"
 							r192_64.flag = "aimbot_jump_smooth"
 							r192_64.min = 1
-							r192_64.max = R[118][31] -- K[31] = 100
+							r192_64.max = R[118][31]  
 							r192_64.default = 100
 							r192_64.suffix = "%"
-							r192_64.seperator = R[118][85] -- K[85] = true
+							r192_64.seperator = R[118][85]  
 							R[4].aimbot_jump_smooth = R[3](R[191], r192_64)
 							R[4] = ui_refs
 							R[191] = R[14]
@@ -108416,7 +108629,7 @@ return (function(...)
 							r192_64.type = "toggle"
 							r192_64.name = "draw circle"
 							r192_64.flag = "aimbot_visualise_range"
-							r192_64.default = R[118][13] -- K[13] = false
+							r192_64.default = R[118][13]  
 							r192_64.callback = function(...) end
 							R[4].aimbot_visualise_range = R[3](R[191], r192_64)
 							aimbot_visualise_range = ui_refs.aimbot_visualise_range
@@ -108440,7 +108653,7 @@ return (function(...)
 							v_c = {}
 							v_c.flag = "aimbot_range_color2"
 							aimbot_visualise_range = Color3.new
-							v_c.color = aimbot_visualise_range(R[118][68], 1, 1) -- K[68] = 1
+							v_c.color = aimbot_visualise_range(R[118][68], 1, 1)  
 							v_c.callback = function(...)
 								Config.Aimbot.FieldOfViewColor2 = (...)
 							end
@@ -108451,7 +108664,7 @@ return (function(...)
 							v_c = {}
 							v_c.flag = "aimbot_range_color3"
 							aimbot_visualise_range = Color3.new
-							v_c.color = aimbot_visualise_range(R[118][68], 1, 1) -- K[68] = 1
+							v_c.color = aimbot_visualise_range(R[118][68], 1, 1)  
 							v_c.callback = function(...)
 								Config.Aimbot.FieldOfViewColor3 = (...)
 							end
@@ -108470,8 +108683,8 @@ return (function(...)
 							v_c = {}
 							v_c.flag = "AimbotFilledFov_Color1"
 							aimbot_visualise_range = Color3.fromRGB
-							v_c.color = aimbot_visualise_range(120, 170, R[118][56]) -- K[56] = 255
-							v_c.alpha = R[118][97] -- K[97] = 0.34999999999999998
+							v_c.color = aimbot_visualise_range(120, 170, R[118][56])  
+							v_c.alpha = R[118][97]  
 							v_c.callback = function(...)
 								local filled_fov_color1, filled_fov_alpha
 								filled_fov_color1, filled_fov_alpha = ...
@@ -108500,7 +108713,7 @@ return (function(...)
 							v_c.flag = "AimbotFilledFov_Color2"
 							aimbot_visualise_range = Color3.fromRGB
 							v_c.color = aimbot_visualise_range(30, 40, 90)
-							v_c.alpha = R[118][68] -- K[68] = 1
+							v_c.alpha = R[118][68]  
 							v_c.callback = function(...)
 								local filled_fov_alpha2, filled_fov_color2
 								filled_fov_color2, filled_fov_alpha2 = ...
@@ -108537,7 +108750,7 @@ return (function(...)
 							v_c = {}
 							v_c.flag = "aimbot_fov_outline_color2"
 							aimbot_visualise_range = Color3.new
-							v_c.color = aimbot_visualise_range(R[118][1], 0, 0) -- K[1] = 0
+							v_c.color = aimbot_visualise_range(R[118][1], 0, 0)  
 							v_c.callback = function(...)
 								Config.Aimbot.OutlineColor2 = (...)
 							end
@@ -108548,7 +108761,7 @@ return (function(...)
 							v_c = {}
 							v_c.flag = "aimbot_fov_outline_color3"
 							aimbot_visualise_range = Color3.new
-							v_c.color = aimbot_visualise_range(0, 0, R[118][1]) -- K[1] = 0
+							v_c.color = aimbot_visualise_range(0, 0, R[118][1])  
 							v_c.callback = function(...)
 								Config.Aimbot.OutlineColor3 = (...)
 							end
@@ -108561,7 +108774,7 @@ return (function(...)
 							r192_64.flag = "aimbot_fov_lerp"
 							r192_64.min = 1
 							r192_64.max = 100
-							r192_64.default = R[118][31] -- K[31] = 100
+							r192_64.default = R[118][31]  
 							r192_64.suffix = "%"
 							R[4].aimbot_fov_lerp = R[3](R[191], r192_64)
 							R[4] = ui_refs
@@ -108571,7 +108784,7 @@ return (function(...)
 							r192_64.type = "toggle"
 							r192_64.name = "moving rotation"
 							r192_64.flag = "aimbot_fov_moving_rotation"
-							r192_64.default = R[118][13] -- K[13] = false
+							r192_64.default = R[118][13]  
 							R[4].aimbot_fov_moving_rotation = R[3](R[191], r192_64)
 							R[4] = ui_refs
 							R[191] = R[14]
@@ -108581,7 +108794,7 @@ return (function(...)
 							r192_64.flag = "aimbot_fov_rotation"
 							r192_64.min = 0
 							r192_64.max = 360
-							r192_64.default = R[118][1] -- K[1] = 0
+							r192_64.default = R[118][1]  
 							r192_64.suffix = "\194\176"
 							R[4].aimbot_fov_rotation = R[3](R[191], r192_64)
 							R[4] = ui_refs
@@ -108616,7 +108829,7 @@ return (function(...)
 							r192_64 = {}
 							r192_64.name = "drawing radius"
 							r192_64.flag = "aim_lock_range"
-							r192_64.min = R[118][1] -- K[1] = 0
+							r192_64.min = R[118][1]  
 							r192_64.max = 1000
 							r192_64.default = 100
 							R[4].aim_lock_range = R[3](R[191], r192_64)
@@ -108630,7 +108843,7 @@ return (function(...)
 							r192_64.max = 100
 							r192_64.default = 100
 							r192_64.suffix = "%"
-							r192_64.seperator = R[118][85] -- K[85] = true
+							r192_64.seperator = R[118][85]  
 							R[4].aimbot_smoothing = R[3](R[191], r192_64)
 							R[4] = ui_refs
 							R[191] = R[14]
@@ -108647,7 +108860,7 @@ return (function(...)
 							r192_64 = {}
 							r192_64.name = "jitter amount"
 							r192_64.flag = "aimlock_jitter_amount"
-							r192_64.min = R[118][68] -- K[68] = 1
+							r192_64.min = R[118][68]  
 							r192_64.max = 100
 							r192_64.default = 20
 							r192_64.suffix = "%"
@@ -108720,13 +108933,13 @@ return (function(...)
 								ragebot_gun_side.name = "forget time"
 								ragebot_gun_side.flag = "trigger_forget_time"
 								CLOSEK(R, 14)
-								R[14] = R[118][1] -- K[1] = 0
+								R[14] = R[118][1]  
 								ragebot_gun_side.min = R[14]
 								CLOSEK(R, 14)
-								R[14] = R[118][137] -- K[137] = 10
+								R[14] = R[118][137]  
 								ragebot_gun_side.max = R[14]
 								CLOSEK(R, 14)
-								R[14] = R[118][36] -- K[36] = 0.10000000000000001
+								R[14] = R[118][36]  
 								ragebot_gun_side.decimal = R[14]
 								ragebot_gun_side.default = 0.5
 								ragebot_gun_side.suffix = "s"
@@ -108815,7 +109028,7 @@ return (function(...)
 								ragebot_gun_side.name = "mod detector"
 								ragebot_gun_side.flag = "mod_detector"
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.default = R[14]
 								local flags_b_ref_30 = flags_b
 								CLOSEK(R, 14)
@@ -108845,7 +109058,7 @@ return (function(...)
 								ragebot_gun_side.name = "auto leave on mod"
 								ragebot_gun_side.flag = "mod_detector_leave"
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.default = R[14]
 								ragebot_gun_side.seperator = true
 								R[4].mod_detector_leave = R[3](R[191], ragebot_gun_side)
@@ -108856,7 +109069,7 @@ return (function(...)
 								local c1232 = CELL(R, 118)
 								CLOSEK(R, 14)
 								R[14] = function(...)
-									task.spawn(run_mod_scan, c1232[6][c1232[5]][85]) -- K[85] = true
+									task.spawn(run_mod_scan, c1232[6][c1232[5]][85])  
 								end
 								R[5].callback = R[14]
 								R[3](R[4], R[5])
@@ -108868,7 +109081,7 @@ return (function(...)
 								ragebot_gun_side.name = "music player"
 								ragebot_gun_side.flag = "music_player"
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.default = R[14]
 								local flags_b_ref_31 = flags_b
 								CLOSEK(R, 14)
@@ -108958,7 +109171,7 @@ return (function(...)
 								ragebot_gun_side.name = "maul slam multiplier"
 								ragebot_gun_side.flag = "movement_maul_slam"
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.default = R[14]
 								CLOSEK(R, 14)
 								R[14] = function(...)
@@ -109040,7 +109253,7 @@ return (function(...)
 								R[4].enabled = false
 								R[73].gun = R[4]
 								R[4] = {}
-								R[4].enabled = R[118][13] -- K[13] = false
+								R[4].enabled = R[118][13]  
 								R[73].melee = R[4]
 								R[4] = {}
 								R[4].enabled = false
@@ -109213,7 +109426,7 @@ return (function(...)
 								ragebot_gun_side.name = "void spam method"
 								ragebot_gun_side.flag = "voidspam_method"
 								CLOSEK(R, 14)
-								R[14] = R[118][31] -- K[31] = 100
+								R[14] = R[118][31]  
 								ragebot_gun_side.width = R[14]
 								rage_offset_kinds = {}
 								items_f = RAGE_VOIDSPAM_AGGRESSIVE
@@ -109252,7 +109465,7 @@ return (function(...)
 								ragebot_gun_side.name = "shoot attempts"
 								ragebot_gun_side.flag = "voidspam_shoot_attempts"
 								CLOSEK(R, 14)
-								R[14] = R[118][68] -- K[68] = 1
+								R[14] = R[118][68]  
 								ragebot_gun_side.min = R[14]
 								ragebot_gun_side.max = 2
 								ragebot_gun_side.default = 1
@@ -109288,7 +109501,7 @@ return (function(...)
 								table.move({ items_f, "hide when no target" }, 1, 2, 1, rage_offset_kinds)
 								ragebot_gun_side.default = rage_offset_kinds
 								R[4].ragebot_settings = R[3](R[191], ragebot_gun_side)
-								flags_b.ragebot_settings_idle = R[118][85] -- K[85] = true
+								flags_b.ragebot_settings_idle = R[118][85]  
 								R[4] = ui_refs
 								R[191] = sun_set
 								R[3] = sun_set.dropdown
@@ -109314,7 +109527,7 @@ return (function(...)
 								ragebot_gun_side.name = "attack mode"
 								ragebot_gun_side.flag = "ragebot_mode"
 								CLOSEK(R, 14)
-								R[14] = R[118][31] -- K[31] = 100
+								R[14] = R[118][31]  
 								ragebot_gun_side.width = R[14]
 								CLOSEK(R, 44)
 								R[44] = {}
@@ -109328,7 +109541,7 @@ return (function(...)
 								table.move({ R[45], R[46], R[47], R[48], R[49] }, 1, 5, 1, R[44])
 								ragebot_gun_side.items = R[44]
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.seperator = R[14]
 								ragebot_gun_side.multi = false
 								ragebot_gun_side.default = "gun"
@@ -109377,7 +109590,7 @@ return (function(...)
 								ragebot_gun_side.flag = "ragebot_swap_empty"
 								ragebot_gun_side.default = false
 								CLOSEK(R, 14)
-								R[14] = R[118][85] -- K[85] = true
+								R[14] = R[118][85]  
 								ragebot_gun_side.seperator = R[14]
 								R[4].ragebot_swap_empty = R[3](R[191], ragebot_gun_side)
 								R[4] = ui_refs
@@ -109397,7 +109610,7 @@ return (function(...)
 								ragebot_gun_side.flag = "ragebot_tp_delay_time"
 								ragebot_gun_side.min = 0.01
 								CLOSEK(R, 14)
-								R[14] = R[118][68] -- K[68] = 1
+								R[14] = R[118][68]  
 								ragebot_gun_side.max = R[14]
 								ragebot_gun_side.decimal = 0.01
 								ragebot_gun_side.default = 0.2
@@ -109444,7 +109657,7 @@ return (function(...)
 								R[4] = {}
 								table.move({ "translocate" }, 1, 1, 1, R[4])
 								ragebot_gun_side.items = R[4]
-								ragebot_gun_side.seperator = R[118][85] -- K[85] = true
+								ragebot_gun_side.seperator = R[118][85]  
 								ragebot_gun_side.multi = true
 								ragebot_gun_side.default = {}
 								R[7].ragebot_classic_settings = R[3](R[191], ragebot_gun_side)
@@ -109463,7 +109676,7 @@ return (function(...)
 								ragebot_gun_side.items = rage_offset_kinds
 								ragebot_gun_side.seperator = false
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								ragebot_gun_side.multi = R[14]
 								CLOSEK(R, 14)
 								R[14] = RAGE_OFFSET_DEFAULT
@@ -109511,7 +109724,7 @@ return (function(...)
 									object.min = -50
 									object.max = 50
 									object.decimal = 0.1
-									object.default = c1242[6][c1242[5]][1] -- K[1] = 0
+									object.default = c1242[6][c1242[5]][1]  
 									object.seperator = true
 									do return slider(c1241, object) end
 								end
@@ -109525,7 +109738,7 @@ return (function(...)
 								r196_12.name = "melee offsets"
 								r196_12.flag = "ragebot_melee_offsets"
 								CLOSEK(R, 14)
-								R[14] = R[118][31] -- K[31] = 100
+								R[14] = R[118][31]  
 								r196_12.width = R[14]
 								rage_offset_kinds = {}
 								items_f = RAGE_OFFSET_DEFAULT
@@ -109534,7 +109747,7 @@ return (function(...)
 								r196_12.items = rage_offset_kinds
 								r196_12.seperator = false
 								CLOSEK(R, 14)
-								R[14] = R[118][13] -- K[13] = false
+								R[14] = R[118][13]  
 								r196_12.multi = R[14]
 								CLOSEK(R, 14)
 								R[14] = RAGE_OFFSET_DEFAULT
@@ -109567,7 +109780,7 @@ return (function(...)
 								r196_12.min = -50
 								r196_12.max = 50
 								CLOSEK(R, 14)
-								R[14] = R[118][36] -- K[36] = 0.10000000000000001
+								R[14] = R[118][36]  
 								r196_12.decimal = R[14]
 								r196_12.default = -3
 								R[4].ragebot_melee_front = R[3](R[195], r196_12)
@@ -109623,7 +109836,7 @@ return (function(...)
 								r196_12.min = -50
 								r196_12.max = 50
 								CLOSEK(R, 14)
-								R[14] = R[118][36] -- K[36] = 0.10000000000000001
+								R[14] = R[118][36]  
 								r196_12.decimal = R[14]
 								r196_12.default = 0
 								R[4].ragebot_knife_up = R[3](R[195], r196_12)
@@ -109651,8 +109864,8 @@ return (function(...)
 									object.min = -50
 									object.max = 50
 									object.decimal = 0.1
-									object.default = c1247[6][c1247[5]][1] -- K[1] = 0
-									object.seperator = c1247[6][c1247[5]][85] -- K[85] = true
+									object.default = c1247[6][c1247[5]][1]  
+									object.seperator = c1247[6][c1247[5]][85]  
 									do return slider(c1246, object) end
 								end
 								ragebot_gun_side = R[3]
@@ -109739,7 +109952,7 @@ return (function(...)
 															ragebot_shoot_method = RAGE_SHOOT_TELEPORT
 														until true
 														r8_3.ragebot_shoot_method = ragebot_shoot_method
-														r8_3.ragebot_visible_check = r6.silent_wallbang == c1220[6][c1220[5]][13] -- K[13] = false
+														r8_3.ragebot_visible_check = r6.silent_wallbang == c1220[6][c1220[5]][13]  
 														r8_3.ragebot_manipulation = r6.manipulation_enabled == true
 														local fn_value_b = pairs
 														local r3_19 = r8_3
@@ -109769,7 +109982,7 @@ return (function(...)
 														pcall(voidspam_method, RAGE_VOIDSPAM_RENAMED[r6.voidspam_method])
 													end
 												end
-											end -- K[193] = "table"
+											end  
 											if type(r6) == c1220[6][c1220[5]][193] then
 												if RAGEBOT_MODE_RENAMED[r6.ragebot_mode] then
 													local config_flags_c = c1219.config_flags
@@ -109781,7 +109994,7 @@ return (function(...)
 														pcall(ragebot_mode, RAGEBOT_MODE_RENAMED[r6.ragebot_mode])
 													end
 												end
-											end -- K[193] = "table"
+											end  
 											if type(r6) == "table" then
 												if type(r6.ragebot_settings) == "table" then
 													if r6.ragebot_swap_empty == r31 then
@@ -109815,8 +110028,8 @@ return (function(...)
 												end
 											end
 										end
-										-- [fix ragebot] was a junk error: end of the ragebot/voidspam config migration = return the original load_config
-										-- results packed in pc 1 (n2 37110-37230: `return table.unpack(result, 1, n)`); every config load ended in this error
+										 
+										 
 										do return table.unpack(r9, 1, r9.n) end
 									end
 								end
@@ -109830,7 +110043,7 @@ return (function(...)
 							r196_4.name = "auto prioritize"
 							r196_4.flag = "ragebot_priority"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r196_4.default = R[14]
 							R[4].ragebot_priority = R[3](R[195], r196_4)
 							R[4] = ui_refs
@@ -109862,14 +110075,14 @@ return (function(...)
 							R[4].ragebot_priority_settings = R[3](R[195], r196_4)
 do
 local __khi_bridge = (function()
--- ============================================================================
--- Sleepy x KHI ragebot bridge
--- Adds a "khi engine" tab to Sleepy's ragebot box. The KHI ragebot itself runs
--- from the embedded, patched KHI2 script (getgenv().SleepyKhi.source), which is
--- loaded lazily the first time the toggle is switched on. Every control below is
--- written into the KHI config path of the same meaning (Ragebot.*), so the KHI
--- logic is unchanged; only its menu is replaced by this one.
--- ============================================================================
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 local function SleepyKhiBridge(env)
     local SK = env.SK
     local flags = env.flags
@@ -109894,10 +110107,10 @@ local function SleepyKhiBridge(env)
 
     SK.token = (SK.token or 0) + 1
     local my_token = SK.token
-    SK.state = SK.state or "idle" -- idle | loading | ready | failed
+    SK.state = SK.state or "idle"  
     SK.errors = SK.errors or {}
 
-    -- ------------------------------------------------------------------ labels
+     
     local TARGET_PRIORITY = { ["default"] = "Default", ["closest"] = "Closest", ["lowest health"] = "LowestHealth" }
     local HITBOX = { ["body"] = "Body", ["head"] = "Head" }
     local ON_EMPTY = { ["reload"] = "Reload", ["swap"] = "Swap", ["swap or reload"] = "SwapOrReload" }
@@ -109924,7 +110137,7 @@ local function SleepyKhiBridge(env)
         "melee > secondary > primary",
     }
 
-    -- ---------------------------------------------------------------- controls
+     
     local khi_toggle = tab:toggle({ name = "enable khi ragebot", flag = "khi_enabled", default = false, seperator = true })
 
     tab:dropdown({
@@ -110017,7 +110230,7 @@ local function SleepyKhiBridge(env)
     tab:toggle({ name = "in-wall ai", flag = "khi_inwall_ai", default = true })
     tab:toggle({ name = "ragebot hud", flag = "khi_hud", default = true, seperator = true })
 
-    -- --------------------------------------------------------------- flag -> KHI
+     
     local function flag_bool(name) return flags[name] == true end
     local function flag_num(name) return tonumber(flags[name]) end
     local function flag_map(name, map)
@@ -110026,8 +110239,8 @@ local function SleepyKhiBridge(env)
         return nil
     end
 
-    -- Each entry: path inside the KHI config, value getter. Paths mirror the KHI
-    -- menu definitions (Ragebot.*); nothing here is invented.
+     
+     
     local MAP = {
         { { "Ragebot", "TargetPriority" }, function() return flag_map("khi_target_priority", TARGET_PRIORITY) end },
         { { "Ragebot", "PrioritizeHackers" }, function() return flag_bool("khi_prioritize_hackers") end },
@@ -110071,8 +110284,8 @@ local function SleepyKhiBridge(env)
         { { "Ragebot", "Evasion", "ProjectileBreaker", "FallbackRadiusRandomFactor" }, function() return flag_num("khi_pb_fallback_factor") end },
         { { "Ragebot", "InWallAI", "Enabled" }, function() return flag_bool("khi_inwall_ai") end },
         { { "RagebotHud", "Enabled" }, function() return flag_bool("khi_hud") end },
-        -- Enabled is gated on the engine being ready; the keybind kind is pinned to
-        -- "Always" so the Sleepy toggle (and keybind attached to it) is the only gate.
+         
+         
         { { "Ragebot", "Enabled" }, function() return SK.state == "ready" and flag_bool("khi_enabled") end },
     }
 
@@ -110097,7 +110310,7 @@ local function SleepyKhiBridge(env)
             local value = entry[2]()
             if value ~= nil then set_value(cfg, entry[1], value, force) end
         end
-        -- weapon priority is an atomic (immutable) list in the KHI config
+         
         local order = flag_map("khi_weapon_priority", WEAPON_ORDER)
         if order ~= nil and SK.atomic ~= nil then
             local key = table.concat(order, ">")
@@ -110112,7 +110325,7 @@ local function SleepyKhiBridge(env)
     end
     SK.push_all = push_all
 
-    -- ------------------------------------------------------------ engine load
+     
     local function engine_ready(K)
         if type(K) ~= "table" or type(K.Tbl17) ~= "table" then return false end
         local cache = K.Tbl17.cache
@@ -110160,7 +110373,7 @@ local function SleepyKhiBridge(env)
                     SK.cfg = cfg_slot.c
                     SK.atomic = atomic_ok and atomic or nil
                     hide_khi_menu(K)
-                    -- the Sleepy toggle is the only gate, so pin the KHI keybind to "Always"
+                     
                     pcall(SK.cfg.Set, SK.cfg, { "Ragebot", "Keybind", "Kind" }, "Always")
                     SK.state = "ready"
                     table.clear(last)
@@ -110193,9 +110406,9 @@ local function SleepyKhiBridge(env)
         confirm = "unload the khi engine?",
     })
 
-    -- ------------------------------------------- sync loop + mutual exclusion
-    -- Sleepy's own ragebot and the KHI ragebot both steer the character, so only one
-    -- of the two may be on: the one switched on last wins.
+     
+     
+     
     local prev_khi = false
     local function turn_off(obj)
         if obj and type(obj.set) == "function" then pcall(obj.set, false) end
@@ -110403,7 +110616,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_box_color1"
 							aimbot_visualise_range = Color3.new
-							R[35] = R[118][68] -- K[68] = 1
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, 1, R[35])
 							v_c.color = items_g
@@ -110423,7 +110636,7 @@ end
 							items_g = items_g(1, 1, 1)
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							v_c.no_alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110436,13 +110649,13 @@ end
 							v_c = {}
 							v_c.flag = "esp_box_color3"
 							aimbot_visualise_range = Color3.new
-							R[34] = R[118][68] -- K[68] = 1
-							R[35] = R[118][68] -- K[68] = 1
+							R[34] = R[118][68]  
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, R[34], R[35])
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							v_c.no_alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110489,7 +110702,7 @@ end
 							r208_228.min = 0.1
 							r208_228.max = 5
 							CLOSEK(R, 14)
-							R[14] = R[118][36] -- K[36] = 0.10000000000000001
+							R[14] = R[118][36]  
 							r208_228.decimal = R[14]
 							r208_228.default = 0.1
 							r208_228.suffix = "rps"
@@ -110538,12 +110751,12 @@ end
 							v_c = {}
 							v_c.flag = "esp_fill_color2"
 							aimbot_visualise_range = Color3.new
-							R[35] = R[118][68] -- K[68] = 1
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, 1, R[35])
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][172] -- K[172] = 0.5
+							R[14] = R[118][172]  
 							v_c.alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110605,10 +110818,10 @@ end
 							r208_228.min = 0.1
 							r208_228.max = 5
 							CLOSEK(R, 14)
-							R[14] = R[118][36] -- K[36] = 0.10000000000000001
+							R[14] = R[118][36]  
 							r208_228.decimal = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][36] -- K[36] = 0.10000000000000001
+							R[14] = R[118][36]  
 							r208_228.default = R[14]
 							r208_228.suffix = "rps"
 							CLOSEK(R, 14)
@@ -110629,7 +110842,7 @@ end
 							table.move({ "default", "glow" }, 1, 2, 1, items_g)
 							r208_228.items = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_228.seperator = R[14]
 							r208_228.multi = false
 							r208_228.default = "default"
@@ -110648,7 +110861,7 @@ end
 							r208_228.name = "skeleton"
 							r208_228.flag = "esp_skeleton"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_228.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option
@@ -110662,7 +110875,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_skeleton_color1"
 							aimbot_visualise_range = Color3.new
-							R[33] = R[118][68] -- K[68] = 1
+							R[33] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(R[33], 1, 1)
 							v_c.color = items_g
@@ -110697,7 +110910,7 @@ end
 							items_g = items_g(1, 1, 1)
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							v_c.no_alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110727,10 +110940,10 @@ end
 							r208_228.name = "thickness"
 							r208_228.flag = "esp_skeleton_thickness"
 							CLOSEK(R, 14)
-							R[14] = R[118][68] -- K[68] = 1
+							R[14] = R[118][68]  
 							r208_228.min = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][187] -- K[187] = 3
+							R[14] = R[118][187]  
 							r208_228.max = R[14]
 							r208_228.default = 1
 							r208_228.suffix = "px"
@@ -110760,9 +110973,9 @@ end
 							v_c = {}
 							v_c.flag = "esp_name_color1"
 							aimbot_visualise_range = Color3.new
-							R[33] = R[118][68] -- K[68] = 1
-							R[34] = R[118][68] -- K[68] = 1
-							R[35] = R[118][68] -- K[68] = 1
+							R[33] = R[118][68]  
+							R[34] = R[118][68]  
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(R[33], R[34], R[35])
 							v_c.color = items_g
@@ -110778,7 +110991,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_name_color2"
 							aimbot_visualise_range = Color3.new
-							R[35] = R[118][68] -- K[68] = 1
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, 1, R[35])
 							v_c.color = items_g
@@ -110813,7 +111026,7 @@ end
 							r208_228.min = 0
 							r208_228.max = 360
 							CLOSEK(R, 14)
-							R[14] = R[118][1] -- K[1] = 0
+							R[14] = R[118][1]  
 							r208_228.default = R[14]
 							r208_228.suffix = "\194\176"
 							items_g = esp_option
@@ -110830,7 +111043,7 @@ end
 							r208_228.width = 100
 							local items_h = {}
 							CLOSEK(R, 57)
-							R[57] = R[118][82] -- K[82] = "pixel arial"
+							R[57] = R[118][82]  
 							CLOSEK(R, 53)
 							R[53] = "default"
 							CLOSEK(R, 54)
@@ -110879,7 +111092,7 @@ end
 							items_g = items_g(1, 1, 1)
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							v_c.no_alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110892,7 +111105,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_weapon_color2"
 							aimbot_visualise_range = Color3.new
-							R[33] = R[118][68] -- K[68] = 1
+							R[33] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(R[33], 1, 1)
 							v_c.color = items_g
@@ -110908,13 +111121,13 @@ end
 							v_c = {}
 							v_c.flag = "esp_weapon_color3"
 							aimbot_visualise_range = Color3.new
-							R[33] = R[118][68] -- K[68] = 1
-							R[34] = R[118][68] -- K[68] = 1
+							R[33] = R[118][68]  
+							R[34] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(R[33], R[34], 1)
 							v_c.color = items_g
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							v_c.no_alpha = R[14]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -110946,7 +111159,7 @@ end
 							r208_228.name = "distance"
 							r208_228.flag = "esp_distance"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_228.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option
@@ -110960,7 +111173,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_distance_color1"
 							aimbot_visualise_range = Color3.new
-							R[35] = R[118][68] -- K[68] = 1
+							R[35] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, 1, R[35])
 							v_c.color = items_g
@@ -110976,7 +111189,7 @@ end
 							v_c = {}
 							v_c.flag = "esp_distance_color2"
 							aimbot_visualise_range = Color3.new
-							R[34] = R[118][68] -- K[68] = 1
+							R[34] = R[118][68]  
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, R[34], 1)
 							v_c.color = items_g
@@ -110996,7 +111209,7 @@ end
 							items_g = aimbot_visualise_range
 							items_g = items_g(1, 1, 1)
 							R[14].color = items_g
-							R[23] = R[118][85] -- K[85] = true
+							R[23] = R[118][85]  
 							R[14].no_alpha = R[23]
 							aimbot_visualise_range = esp_option_color
 							items_g = aimbot_visualise_range
@@ -111027,7 +111240,7 @@ end
 							r208_228.type = "toggle"
 							r208_228.name = "healthbar"
 							r208_228.flag = "esp_healthbar"
-							r208_228.default = R[118][13] -- K[13] = false
+							r208_228.default = R[118][13]  
 							r208_228.callback = esp_option("healthbar")
 							R[4].esp_healthbar = R[3](R[207], r208_228)
 							aimbot_visualise_range = ui_refs.esp_healthbar
@@ -111048,7 +111261,7 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_healthbar_color_middle"
-							seperator.color = Color3.new(1, 1, R[118][1]) -- K[1] = 0
+							seperator.color = Color3.new(1, 1, R[118][1])  
 							seperator.no_alpha = true
 							seperator.callback = esp_option_color("healthbar_color_middle", "healthbar")
 							R[3](R[4], seperator)
@@ -111070,7 +111283,7 @@ end
 							r208_208.name = "resize outline"
 							r208_208.flag = "esp_healthbar_resize"
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_208.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option
@@ -111099,16 +111312,16 @@ end
 							r208_208.name = "healthbar type"
 							r208_208.flag = "esp_healthbar_type"
 							CLOSEK(R, 14)
-							R[14] = R[118][31] -- K[31] = 100
+							R[14] = R[118][31]  
 							r208_208.width = R[14]
 							R[32] = {}
 							table.move({ "solid color", "gradient", "rainbow" }, 1, 3, 1, R[32])
 							r208_208.items = R[32]
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.seperator = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.multi = R[14]
 							r208_208.default = "gradient"
 							r208_208.callback = esp_option("healthbar_type", "healthbar")
@@ -111121,7 +111334,7 @@ end
 							r208_208.name = "slices"
 							r208_208.flag = "esp_healthbar_slices"
 							CLOSEK(R, 14)
-							R[14] = R[118][68] -- K[68] = 1
+							R[14] = R[118][68]  
 							r208_208.min = R[14]
 							r208_208.max = 6
 							r208_208.default = 1
@@ -111149,7 +111362,7 @@ end
 							r208_208.flag = "esp_healthbar_health_lerp"
 							r208_208.min = 0.01
 							CLOSEK(R, 14)
-							R[14] = R[118][68] -- K[68] = 1
+							R[14] = R[118][68]  
 							r208_208.max = R[14]
 							r208_208.decimal = 0.01
 							r208_208.default = 0.05
@@ -111203,7 +111416,7 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_flag_health_text_color1"
-							seperator.color = Color3.new(R[118][68], 1, 1) -- K[68] = 1
+							seperator.color = Color3.new(R[118][68], 1, 1)  
 							seperator.no_alpha = true
 							seperator.callback = esp_option_color("flag_health_text_color1", "color")
 							R[3](R[4], seperator)
@@ -111240,7 +111453,7 @@ end
 							r208_208.name = "style"
 							r208_208.flag = "esp_flag_style"
 							CLOSEK(R, 14)
-							R[14] = R[118][31] -- K[31] = 100
+							R[14] = R[118][31]  
 							r208_208.width = R[14]
 							R[32] = {}
 							table.move({ "upper", "lower" }, 1, 2, 1, R[32])
@@ -111303,7 +111516,7 @@ end
 							seperator.flag = "esp_world_name_color"
 							seperator.color = Color3.new(1, 1, 1)
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							seperator.no_alpha = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option_color
@@ -111320,7 +111533,7 @@ end
 							r208_208.name = "image"
 							r208_208.flag = "esp_world_image"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option
@@ -111338,7 +111551,7 @@ end
 							r208_208.name = "distance"
 							r208_208.flag = "esp_world_distance"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = esp_option
@@ -111351,7 +111564,7 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_world_distance_color"
-							seperator.color = Color3.new(1, R[118][68], 1) -- K[68] = 1
+							seperator.color = Color3.new(1, R[118][68], 1)  
 							seperator.no_alpha = true
 							CLOSEK(R, 14)
 							R[14] = esp_option_color
@@ -111404,7 +111617,7 @@ end
 							r208_208.min = 0
 							r208_208.max = 2
 							CLOSEK(R, 14)
-							R[14] = R[118][36] -- K[36] = 0.10000000000000001
+							R[14] = R[118][36]  
 							r208_208.decimal = R[14]
 							r208_208.default = 0.2
 							r208_208.suffix = "s"
@@ -111427,7 +111640,7 @@ end
 							r208_208.items = R[32]
 							r208_208.seperator = false
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.multi = R[14]
 							r208_208.default = "shrink fade"
 							CLOSEK(R, 14)
@@ -111448,7 +111661,7 @@ end
 							R[14] = ESP_WORLD_ITEMS
 							r208_208.items = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.seperator = R[14]
 							r208_208.multi = true
 							local default_b = {}
@@ -111480,7 +111693,7 @@ end
 							R[14] = ESP_FONT_LIST
 							r208_208.items = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.seperator = R[14]
 							r208_208.multi = false
 							r208_208.default = "monocraft"
@@ -111519,7 +111732,7 @@ end
 							seperator.flag = "esp_body_color_value"
 							seperator.color = Color3.new(1, 1, 1)
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							seperator.no_alpha = R[14]
 							seperator.callback = esp_option_color("body_color_value", "color")
 							R[3](R[4], seperator)
@@ -111546,7 +111759,7 @@ end
 							R[14] = ESP_MATERIAL_LIST
 							r208_208.items = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.seperator = R[14]
 							r208_208.multi = false
 							r208_208.default = "ForceField"
@@ -111565,7 +111778,7 @@ end
 							r208_208.items = R[32]
 							r208_208.seperator = false
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_208.multi = R[14]
 							CLOSEK(R, 14)
 							R[14] = {}
@@ -111623,7 +111836,7 @@ end
 							r208_208.flag = "esp_chams_alpha_fill"
 							r208_208.min = -10
 							CLOSEK(R, 14)
-							R[14] = R[118][137] -- K[137] = 10
+							R[14] = R[118][137]  
 							r208_208.max = R[14]
 							r208_208.decimal = 0.1
 							r208_208.default = 2
@@ -111637,12 +111850,12 @@ end
 							r208_208.name = "outline transparency"
 							r208_208.flag = "esp_chams_alpha_outline"
 							CLOSEK(R, 14)
-							R[14] = R[118][1] -- K[1] = 0
+							R[14] = R[118][1]  
 							r208_208.min = R[14]
 							r208_208.max = 1
 							r208_208.decimal = 0.01
 							CLOSEK(R, 14)
-							R[14] = R[118][68] -- K[68] = 1
+							R[14] = R[118][68]  
 							r208_208.default = R[14]
 							r208_208.callback = esp_option("chams_alpha_outline", "chams")
 							R[5].esp_chams_alpha_outline = R[3](R[207], r208_208)
@@ -111659,7 +111872,7 @@ end
 							r208_208.items = R[32]
 							r208_208.seperator = false
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_208.multi = R[14]
 							CLOSEK(R, 14)
 							R[14] = {}
@@ -111675,7 +111888,7 @@ end
 							r208_208.name = "particle"
 							r208_208.flag = "esp_effects_particle"
 							CLOSEK(R, 14)
-							R[14] = R[118][13] -- K[13] = false
+							R[14] = R[118][13]  
 							r208_208.default = R[14]
 							r208_208.callback = esp_option("effects_particle", "effects")
 							R[5].esp_effects_particle = R[3](R[207], r208_208)
@@ -111693,7 +111906,7 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_effects_particle_color2"
-							seperator.color = Color3.new(R[118][68], R[118][68], 1) -- K[68] = 1
+							seperator.color = Color3.new(R[118][68], R[118][68], 1)  
 							seperator.no_alpha = true
 							seperator.callback = esp_option_color("effects_particle_color2", "effects_color")
 							R[3](R[4], seperator)
@@ -111702,7 +111915,7 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_effects_particle_color3"
-							seperator.color = Color3.new(1, R[118][68], 1) -- K[68] = 1
+							seperator.color = Color3.new(1, R[118][68], 1)  
 							seperator.no_alpha = true
 							seperator.callback = esp_option_color("effects_particle_color3", "effects_color")
 							R[3](R[4], seperator)
@@ -111718,7 +111931,7 @@ end
 							R[14] = ESP_PARTICLE_LIST
 							r208_208.items = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_208.seperator = R[14]
 							r208_208.multi = true
 							CLOSEK(R, 14)
@@ -111751,9 +111964,9 @@ end
 							R[3] = R[5].colorpicker
 							seperator = {}
 							seperator.flag = "esp_effects_aura_color2"
-							seperator.color = Color3.new(1, R[118][68], 1) -- K[68] = 1
+							seperator.color = Color3.new(1, R[118][68], 1)  
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							seperator.no_alpha = R[14]
 							seperator.callback = esp_option_color("effects_aura_color2", "effects_color")
 							R[3](R[4], seperator)
@@ -111810,7 +112023,7 @@ end
 							r208_208.name = "round players only"
 							r208_208.flag = "esp_round_only"
 							CLOSEK(R, 14)
-							R[14] = R[118][85] -- K[85] = true
+							R[14] = R[118][85]  
 							r208_208.default = R[14]
 							CLOSEK(R, 14)
 							R[14] = function(...)
@@ -111828,7 +112041,7 @@ end
 							r208_208.flag = "esp_bounds_type"
 							r208_208.width = 100
 							R[32] = {}
-							R[34] = R[118][142] -- K[142] = "dynamic"
+							R[34] = R[118][142]  
 							table.move({ "fixed", R[34] }, 1, 2, 1, R[32])
 							r208_208.items = R[32]
 							r208_208.seperator = false
@@ -111865,7 +112078,7 @@ end
 							r208_208.name = "font"
 							r208_208.flag = "esp_font"
 							CLOSEK(R, 14)
-							R[14] = R[118][31] -- K[31] = 100
+							R[14] = R[118][31]  
 							r208_208.width = R[14]
 							CLOSEK(R, 14)
 							R[14] = ESP_FONT_LIST
@@ -111990,7 +112203,7 @@ end
 									fn_value(VM, r6_2, r7_2, r8)
 									vG_1 = fn_value
 									while true do
-										-- [fix 11-08 sound_indicators] was `(85)()` (call of a number): next file from the assets listing
+										 
 										t21097953_1, t21097954_1, t21097955_1 = vG_1()
 										if not t21097953_1 then
 											break
@@ -112047,7 +112260,7 @@ end
 								R[7] = setmetatable
 								R[4] = {}
 								local r5_719 = {}
-								r5_719.__mode = R[118][178] -- K[178] = "k"
+								r5_719.__mode = R[118][178]  
 								kill_credit = R[7](R[4], r5_719)
 								R[7] = setmetatable
 								R[4] = {}
@@ -112111,9 +112324,9 @@ end
 										sound.Volume = hitSoundsVolume
 										local hitSoundsPitch = flags_b_ref_41.hit_sounds_pitch
 										if not (hitSoundsPitch) then
-											hitSoundsPitch = c723[6][c723[5]][31] -- K[31] = 100
+											hitSoundsPitch = c723[6][c723[5]][31]  
 										end
-										sound.PlaybackSpeed = (hitSoundsPitch / c723[6][c723[5]][31]) -- K[31] = 100
+										sound.PlaybackSpeed = (hitSoundsPitch / c723[6][c723[5]][31])  
 										if flags_b_ref_41.hit_sounds_echo_enabled then
 											local echoSoundEffect = Instance.new("EchoSoundEffect")
 											local clamp = math.clamp
@@ -112127,7 +112340,7 @@ end
 											if not (hitSoundsEchoFeedback) then
 												hitSoundsEchoFeedback = 45
 											end
-											echoSoundEffect.Feedback = clamp2((hitSoundsEchoFeedback / 100), c723[6][c723[5]][1], c723[6][c723[5]][68]) -- K[68] = 1; K[1] = 0
+											echoSoundEffect.Feedback = clamp2((hitSoundsEchoFeedback / 100), c723[6][c723[5]][1], c723[6][c723[5]][68])  
 											echoSoundEffect.DryLevel = 0
 											echoSoundEffect.WetLevel = 0
 											echoSoundEffect.Parent = sound
@@ -112182,7 +112395,7 @@ end
 									r208_158.type = "toggle"
 									r208_158.name = label_b .. " Sound"
 									r208_158.flag = prefix .. "_enabled"
-									r208_158.default = R[118][13] -- K[13] = false
+									r208_158.default = R[118][13]  
 									r208_158.seperator = true
 									R[7][prefix] = R[3](R[207], r208_158)
 									R[7] = ui_refs
@@ -112294,10 +112507,10 @@ end
 							r208_208.flag = "hit_notify_duration"
 							r208_208.min = 0.5
 							CLOSEK(R, 14)
-							R[14] = R[118][137] -- K[137] = 10
+							R[14] = R[118][137]  
 							r208_208.max = R[14]
 							CLOSEK(R, 14)
-							R[14] = R[118][36] -- K[36] = 0.10000000000000001
+							R[14] = R[118][36]  
 							r208_208.decimal = R[14]
 							r208_208.default = 1.3
 							r208_208.suffix = "s"
@@ -112326,7 +112539,7 @@ end
 							R[3] = r6_481.label
 							R[5] = {}
 							R[5].name = "{PART} {WEAPON}"
-							seperator = R[118][13] -- K[13] = false
+							seperator = R[118][13]  
 							R[5].seperator = seperator
 							R[3](R[4], R[5])
 							R[3] = r213.depends
@@ -112363,7 +112576,7 @@ end
 								r6_480.flag = "world_cc_tint"
 								r6_480.no_alpha = true
 								world_cc_enabled = Color3.fromRGB
-								r6_480.default = world_cc_enabled(R[118][56], 255, 255) -- K[56] = 255
+								r6_480.default = world_cc_enabled(R[118][56], 255, 255)  
 								local flags_b_ref_44 = flags_b
 								local c655 = r249
 								r6_480.callback = function(...)
@@ -112382,10 +112595,10 @@ end
 								r208_147 = {}
 								r208_147.name = "cc saturation"
 								r208_147.flag = "world_cc_saturation"
-								r208_147.min = -R[118][137] -- K[137] = 10
+								r208_147.min = -R[118][137]  
 								r208_147.max = 10
 								r208_147.decimal = 0.1
-								r208_147.default = R[118][1] -- K[1] = 0
+								r208_147.default = R[118][1]  
 								local flags_b_ref_45 = flags_b
 								local c657 = r249
 								r208_147.callback = function(...)
@@ -112404,9 +112617,9 @@ end
 								r208_147 = {}
 								r208_147.name = "cc contrast"
 								r208_147.flag = "world_cc_contrast"
-								r208_147.min = -R[118][137] -- K[137] = 10
+								r208_147.min = -R[118][137]  
 								r208_147.max = 10
-								r208_147.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_147.decimal = R[118][36]  
 								r208_147.default = 0
 								local flags_b_ref_46 = flags_b
 								local c659 = r249
@@ -112426,7 +112639,7 @@ end
 								r208_147 = {}
 								r208_147.name = "cc brightness"
 								r208_147.flag = "world_cc_brightness"
-								r208_147.min = -R[118][68] -- K[68] = 1
+								r208_147.min = -R[118][68]  
 								r208_147.max = 1
 								r208_147.decimal = 0.1
 								r208_147.default = 0
@@ -112461,7 +112674,7 @@ end
 								R[3] = world_cc_enabled.colorpicker
 								r6_480 = {}
 								r6_480.flag = "world_atm_tint"
-								r6_480.no_alpha = R[118][85] -- K[85] = true
+								r6_480.no_alpha = R[118][85]  
 								world_cc_enabled = Color3.fromRGB
 								r6_480.default = world_cc_enabled(199, 199, 199)
 								local flags_b_ref_49 = flags_b
@@ -112503,8 +112716,8 @@ end
 								r208_147.name = "atm glare"
 								r208_147.flag = "world_atm_glare"
 								r208_147.min = 0
-								r208_147.max = R[118][137] -- K[137] = 10
-								r208_147.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_147.max = R[118][137]  
+								r208_147.decimal = R[118][36]  
 								r208_147.default = 0
 								local flags_b_ref_51 = flags_b
 								local c668 = r249
@@ -112568,9 +112781,9 @@ end
 								r208_147 = {}
 								r208_147.name = "atm density"
 								r208_147.flag = "world_atm_density"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 1
-								r208_147.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_147.decimal = R[118][36]  
 								r208_147.default = 0.3
 								local flags_b_ref_54 = flags_b
 								local c674 = r249
@@ -112649,7 +112862,7 @@ end
 								r208_147 = {}
 								r208_147.name = "bloom threshold"
 								r208_147.flag = "world_bloom_threshold"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 5
 								r208_147.decimal = 0.1
 								r208_147.default = 0.9
@@ -112685,7 +112898,7 @@ end
 								r208_147 = {}
 								r208_147.name = "sun rays intensity"
 								r208_147.flag = "world_sunrays_intensity"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 1
 								r208_147.decimal = 0.01
 								r208_147.default = 0.2
@@ -112707,10 +112920,10 @@ end
 								r208_147 = {}
 								r208_147.name = "sun rays spread"
 								r208_147.flag = "world_sunrays_spread"
-								r208_147.min = R[118][1] -- K[1] = 0
-								r208_147.max = R[118][68] -- K[68] = 1
+								r208_147.min = R[118][1]  
+								r208_147.max = R[118][68]  
 								r208_147.decimal = 0.01
-								r208_147.default = R[118][68] -- K[68] = 1
+								r208_147.default = R[118][68]  
 								local flags_b_ref_61 = flags_b
 								local c686 = r249
 								r208_147.callback = function(...)
@@ -112730,7 +112943,7 @@ end
 								r208_147.type = "toggle"
 								r208_147.name = "weather"
 								r208_147.flag = "world_weather_enabled"
-								r208_147.default = R[118][13] -- K[13] = false
+								r208_147.default = R[118][13]  
 								r208_147.seperator = true
 								local flags_b_ref_62 = flags_b
 								r208_147.callback = function(...)
@@ -112745,7 +112958,7 @@ end
 								r6_480.flag = "world_weather_color"
 								r6_480.no_alpha = true
 								world_cc_enabled = Color3.new
-								r6_480.color = world_cc_enabled(1, R[118][68], 1) -- K[68] = 1
+								r6_480.color = world_cc_enabled(1, R[118][68], 1)  
 								r6_480.alpha = 1
 								r6_480.callback = function(...)
 									Config.World.Weather = (...)
@@ -112757,9 +112970,9 @@ end
 								R[3] = world_cc_enabled.colorpicker
 								r6_480 = {}
 								r6_480.flag = "world_weather_color_mid"
-								r6_480.no_alpha = R[118][85] -- K[85] = true
+								r6_480.no_alpha = R[118][85]  
 								world_cc_enabled = Color3.new
-								r6_480.color = world_cc_enabled(R[118][68], R[118][68], 1) -- K[68] = 1
+								r6_480.color = world_cc_enabled(R[118][68], R[118][68], 1)  
 								r6_480.alpha = 1
 								local c688 = r249
 								r6_480.callback = function(...)
@@ -112774,8 +112987,8 @@ end
 								r6_480.flag = "world_weather_color_end"
 								r6_480.no_alpha = true
 								world_cc_enabled = Color3.new
-								r6_480.color = world_cc_enabled(R[118][68], 1, R[118][68]) -- K[68] = 1
-								r6_480.alpha = R[118][68] -- K[68] = 1
+								r6_480.color = world_cc_enabled(R[118][68], 1, R[118][68])  
+								r6_480.alpha = R[118][68]  
 								local c689 = r249
 								r6_480.callback = function(...)
 									c689.weather_end = (...)
@@ -112856,7 +113069,7 @@ end
 								r208_147.flag = "world_weather_speed"
 								r208_147.min = 10
 								r208_147.max = 400
-								r208_147.default = R[118][31] -- K[31] = 100
+								r208_147.default = R[118][31]  
 								r208_147.suffix = "%"
 								local flags_b_ref_66 = flags_b
 								r208_147.callback = function(...)
@@ -112870,9 +113083,9 @@ end
 								r208_147 = {}
 								r208_147.name = "particle lifetime"
 								r208_147.flag = "world_weather_lifetime"
-								r208_147.min = R[118][11] -- K[11] = 25
+								r208_147.min = R[118][11]  
 								r208_147.max = 300
-								r208_147.default = R[118][31] -- K[31] = 100
+								r208_147.default = R[118][31]  
 								r208_147.suffix = "%"
 								local flags_b_ref_67 = flags_b
 								r208_147.callback = function(...)
@@ -112920,7 +113133,7 @@ end
 								r208_147 = {}
 								r208_147.name = "weather radius"
 								r208_147.flag = "world_weather_radius"
-								r208_147.min = R[118][153] -- K[153] = 20
+								r208_147.min = R[118][153]  
 								r208_147.max = 120
 								r208_147.default = 50
 								r208_147.suffix = " studs"
@@ -112935,8 +113148,8 @@ end
 								r208_147 = {}
 								r208_147.name = "weather height"
 								r208_147.flag = "world_weather_height"
-								r208_147.min = R[118][118] -- K[118] = 8
-								r208_147.max = R[118][65] -- K[65] = 60
+								r208_147.min = R[118][118]  
+								r208_147.max = R[118][65]  
 								r208_147.default = 22
 								r208_147.suffix = " studs"
 								local flags_b_ref_71 = flags_b
@@ -112965,7 +113178,7 @@ end
 								r208_147 = {}
 								r208_147.name = "dof far intensity"
 								r208_147.flag = "world_dof_far"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 1
 								r208_147.decimal = 0.01
 								r208_147.default = 0.38
@@ -112986,7 +113199,7 @@ end
 								r208_147 = {}
 								r208_147.name = "dof near intensity"
 								r208_147.flag = "world_dof_near"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 1
 								r208_147.decimal = 0.01
 								r208_147.default = 0.12
@@ -113047,7 +113260,7 @@ end
 								r208_147.type = "toggle"
 								r208_147.name = "blur"
 								r208_147.flag = "world_blur_enabled"
-								r208_147.default = R[118][13] -- K[13] = false
+								r208_147.default = R[118][13]  
 								r208_147.seperator = true
 								local flags_b_ref_77 = flags_b
 								r208_147.callback = function(...)
@@ -113061,7 +113274,7 @@ end
 								r208_147 = {}
 								r208_147.name = "blur size"
 								r208_147.flag = "world_blur_size"
-								r208_147.min = R[118][1] -- K[1] = 0
+								r208_147.min = R[118][1]  
 								r208_147.max = 56
 								r208_147.default = 6
 								local flags_b_ref_78 = flags_b
@@ -113223,7 +113436,7 @@ end
 								CLOSEK(R, 57)
 								R[57] = "world_sky_lf"
 								table.move({ R[54], R[55], R[56], R[57], "world_sky_rt", "world_sky_up" }, 1, 6, 1, R[53])
-								R[4] = R[118][200] -- K[200] = 6
+								R[4] = R[118][200]  
 								vq = 1
 								vs = R[4] + 0
 								vG = 1
@@ -113270,7 +113483,7 @@ end
 								r208_107.min = 0
 								r208_107.max = 5000
 								r208_107.default = 0
-								r208_107.seperator = R[118][85] -- K[85] = true
+								r208_107.seperator = R[118][85]  
 								local flags_b_ref_86 = flags_b
 								r208_107.callback = function(...)
 									if flags_b_ref_86.world_skybox_enabled then
@@ -113291,7 +113504,7 @@ end
 									if flags_b_ref_87.world_skybox_enabled then
 										visuals.apply_skybox()
 									else
-										-- [fix 11-08 world_weather_sky] custom skybox off: show / hide the sun & moon on the map's own sky
+										 
 										local ok, err = pcall(visuals.apply_sky_disables)
 										if not ok then
 											warn("[Sleepy.gg] show sun & moon: " .. tostring(err))
@@ -113314,7 +113527,7 @@ end
 									if flags_b_ref_88.world_skybox_enabled then
 										visuals.apply_skybox()
 									elseif flags_b_ref_88.world_sky_celestial == true then
-										-- [fix 11-08 world_weather_sky] sun size on the map's sky while "show sun & moon" forces it
+										 
 										pcall(visuals.apply_sky_disables)
 									end
 								end
@@ -113325,7 +113538,7 @@ end
 								r208_107 = {}
 								r208_107.name = "moon size"
 								r208_107.flag = "world_sky_moon_size"
-								r208_107.min = R[118][1] -- K[1] = 0
+								r208_107.min = R[118][1]  
 								r208_107.max = 200
 								r208_107.default = 11
 								local flags_b_ref_89 = flags_b
@@ -113333,7 +113546,7 @@ end
 									if flags_b_ref_89.world_skybox_enabled then
 										visuals.apply_skybox()
 									elseif flags_b_ref_89.world_sky_celestial == true then
-										-- [fix 11-08 world_weather_sky] moon size on the map's sky while "show sun & moon" forces it
+										 
 										pcall(visuals.apply_sky_disables)
 									end
 								end
@@ -113354,7 +113567,7 @@ end
 								r208_107 = {}
 								r208_107.name = "rotate speed"
 								r208_107.flag = "world_sky_rotate_speed"
-								r208_107.min = R[118][137] -- K[137] = 10
+								r208_107.min = R[118][137]  
 								r208_107.max = 800
 								r208_107.default = 100
 								r208_107.suffix = "%"
@@ -113397,7 +113610,7 @@ end
 								r208_107.name = "ambience"
 								r208_107.flag = "world_ambience_enabled"
 								r208_107.default = false
-								r208_107.seperator = R[118][85] -- K[85] = true
+								r208_107.seperator = R[118][85]  
 								r208_107.callback = function(...)
 									visuals.apply_ambience()
 								end
@@ -113442,7 +113655,7 @@ end
 											if not (num) then
 												num = 50
 											end
-											ambience.Volume = clamp((num / 100), c60[6][c60[5]][1], c60[6][c60[5]][187]) -- K[187] = 3; K[1] = 0
+											ambience.Volume = clamp((num / 100), c60[6][c60[5]][1], c60[6][c60[5]][187])  
 										end
 									end
 								end
@@ -113503,7 +113716,7 @@ end
 								r208_93.type = "toggle"
 								r208_93.name = "ambient"
 								r208_93.flag = "world_ltg_ambient"
-								r208_93.default = R[118][13] -- K[13] = false
+								r208_93.default = R[118][13]  
 								local flags_b_ref_93 = flags_b
 								r208_93.callback = function(...)
 									flags_b_ref_93.world_ltg_ambient = (...)
@@ -113660,7 +113873,7 @@ end
 								r208_93 = {}
 								r208_93.name = "fog start"
 								r208_93.flag = "world_ltg_fog_start_val"
-								r208_93.min = R[118][1] -- K[1] = 0
+								r208_93.min = R[118][1]  
 								r208_93.max = 5000
 								r208_93.default = 0
 								r208_93.suffix = " studs"
@@ -113679,7 +113892,7 @@ end
 								r208_93.type = "toggle"
 								r208_93.name = "exposurecompensation"
 								r208_93.flag = "world_ltg_exposure"
-								r208_93.default = R[118][13] -- K[13] = false
+								r208_93.default = R[118][13]  
 								local flags_b_ref_105 = flags_b
 								r208_93.callback = function(...)
 									flags_b_ref_105.world_ltg_exposure = (...)
@@ -113694,7 +113907,7 @@ end
 								r208_93.flag = "world_ltg_exposure_val"
 								r208_93.min = -5
 								r208_93.max = 5
-								r208_93.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_93.decimal = R[118][36]  
 								r208_93.default = 0
 								local flags_b_ref_106 = flags_b
 								r208_93.callback = function(...)
@@ -113724,7 +113937,7 @@ end
 								r208_93 = {}
 								r208_93.name = "brightness"
 								r208_93.flag = "world_ltg_brightness_val"
-								r208_93.min = R[118][1] -- K[1] = 0
+								r208_93.min = R[118][1]  
 								r208_93.max = 10
 								r208_93.decimal = 0.1
 								r208_93.default = 2
@@ -113758,7 +113971,7 @@ end
 								r208_93.flag = "world_ltg_clock_val"
 								r208_93.min = 0
 								r208_93.max = 24
-								r208_93.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_93.decimal = R[118][36]  
 								r208_93.default = 14
 								r208_93.suffix = "h"
 								local flags_b_ref_110 = flags_b
@@ -113924,15 +114137,15 @@ end
 								cinematic.world_cc_brightness = 0.05
 								cinematic.world_cc_contrast = 0.16
 								cinematic.world_cc_saturation = 0.14
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 248, 255) -- K[56] = 255
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 248, 255)  
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.32
 								cinematic.world_atm_offset = 0.25
 								cinematic.world_atm_glare = 0.4
 								cinematic.world_atm_haze = 1.5
 								cinematic.world_atm_tint = Color3.fromRGB(210, 205, 220)
 								R[7] = Color3.fromRGB
-								cinematic.world_atm_decay = R[7](110, R[118][31], 120) -- K[31] = 100
+								cinematic.world_atm_decay = R[7](110, R[118][31], 120)  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.9
 								cinematic.world_bloom_size = 30
@@ -113945,7 +114158,7 @@ end
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 6
 								R[1] = 734106455
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.2
 								cinematic.world_sunrays_spread = 0.6
 								cinematic.world_env_enabled = true
@@ -113955,7 +114168,7 @@ end
 								cinematic.world_ltg_exposure_val = 0.08
 								R[23].Cinematic = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.08
 								cinematic.world_cc_contrast = -0.02
 								cinematic.world_cc_saturation = 0.1
@@ -113964,7 +114177,7 @@ end
 								cinematic.world_atm_density = 0.38
 								cinematic.world_atm_offset = 0.3
 								cinematic.world_atm_glare = 0.55
-								cinematic.world_atm_haze = R[118][40] -- K[40] = 2
+								cinematic.world_atm_haze = R[118][40]  
 								cinematic.world_atm_tint = Color3.fromRGB(245, 210, 230)
 								R[7] = Color3.fromRGB
 								cinematic.world_atm_decay = R[7](160, 120, 150)
@@ -113972,18 +114185,18 @@ end
 								cinematic.world_bloom_intensity = 1.1
 								cinematic.world_bloom_size = 36
 								cinematic.world_bloom_threshold = 0.75
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.55
 								cinematic.world_dof_near = 0.08
 								cinematic.world_dof_focus = 35
 								cinematic.world_dof_radius = 34
 								cinematic.world_blur_enabled = true
-								R[4] = R[118][137] -- K[137] = 10
+								R[4] = R[118][137]  
 								cinematic.world_blur_size = R[4]
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.28
 								cinematic.world_sunrays_spread = 0.72
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 1.15
 								cinematic.world_env_specular = 0.85
 								cinematic.world_ltg_exposure = true
@@ -113993,9 +114206,9 @@ end
 								cinematic.world_cc_enabled = true
 								cinematic.world_cc_brightness = 0.02
 								cinematic.world_cc_contrast = 0.2
-								cinematic.world_cc_saturation = R[118][173] -- K[173] = 0.050000000000000003
-								cinematic.world_cc_tint = Color3.fromRGB(255, 255, R[118][56]) -- K[56] = 255
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_saturation = R[118][173]  
+								cinematic.world_cc_tint = Color3.fromRGB(255, 255, R[118][56])  
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.18
 								cinematic.world_atm_offset = 0.15
 								cinematic.world_atm_glare = 0.1
@@ -114013,8 +114226,8 @@ end
 								cinematic.world_dof_focus = 55
 								cinematic.world_dof_radius = 18
 								cinematic.world_blur_enabled = false
-								cinematic.world_blur_size = R[118][1] -- K[1] = 0
-								cinematic.world_sunrays_enabled = R[118][13] -- K[13] = false
+								cinematic.world_blur_size = R[118][1]  
+								cinematic.world_sunrays_enabled = R[118][13]  
 								cinematic.world_sunrays_intensity = 0
 								cinematic.world_sunrays_spread = 0.4
 								cinematic.world_env_enabled = true
@@ -114028,7 +114241,7 @@ end
 								cinematic.world_cc_brightness = 0.06
 								cinematic.world_cc_contrast = 0.12
 								cinematic.world_cc_saturation = 0.3
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 250, 235) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 250, 235)  
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.28
 								cinematic.world_atm_offset = 0.22
@@ -114058,12 +114271,12 @@ end
 								R[23].Vibrant = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
-								cinematic.world_cc_brightness = -R[118][173] -- K[173] = 0.050000000000000003
+								cinematic.world_cc_brightness = -R[118][173]  
 								cinematic.world_cc_contrast = 0.18
 								cinematic.world_cc_saturation = -0.1
 								cinematic.world_cc_tint = Color3.fromRGB(200, 210, 240)
 								cinematic.world_atm_enabled = true
-								cinematic.world_atm_density = R[118][123] -- K[123] = 0.45000000000000001
+								cinematic.world_atm_density = R[118][123]  
 								cinematic.world_atm_offset = 0.28
 								cinematic.world_atm_glare = 0.25
 								cinematic.world_atm_haze = 2.4
@@ -114091,36 +114304,36 @@ end
 								cinematic.world_ltg_exposure_val = -0.12
 								R[23].Moody = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.02
 								cinematic.world_cc_contrast = 0.05
 								cinematic.world_cc_saturation = 0.03
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255) -- K[56] = 255
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255)  
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.2
 								cinematic.world_atm_offset = 0.2
 								cinematic.world_atm_glare = 0
-								cinematic.world_atm_haze = R[118][1] -- K[1] = 0
+								cinematic.world_atm_haze = R[118][1]  
 								cinematic.world_atm_tint = Color3.fromRGB(200, 200, 210)
 								R[7] = Color3.fromRGB
-								cinematic.world_atm_decay = R[7](R[118][31], 100, 110) -- K[31] = 100
+								cinematic.world_atm_decay = R[7](R[118][31], 100, 110)  
 								cinematic.world_bloom_enabled = false
 								cinematic.world_bloom_intensity = 0.2
 								cinematic.world_bloom_size = 16
 								cinematic.world_bloom_threshold = 1.2
-								cinematic.world_dof_enabled = R[118][13] -- K[13] = false
+								cinematic.world_dof_enabled = R[118][13]  
 								cinematic.world_dof_far = 0
 								cinematic.world_dof_near = 0
 								cinematic.world_dof_focus = 40
 								vC = R[1]
-								cinematic.world_dof_radius = R[118][153] -- K[153] = 20
+								cinematic.world_dof_radius = R[118][153]  
 								cinematic.world_blur_enabled = false
 								cinematic.world_blur_size = 0
 								cinematic.world_sunrays_enabled = false
 								cinematic.world_sunrays_intensity = 0
 								cinematic.world_sunrays_spread = 0.4
 								cinematic.world_env_enabled = true
-								cinematic.world_env_diffuse = R[118][68] -- K[68] = 1
+								cinematic.world_env_diffuse = R[118][68]  
 								cinematic.world_env_specular = 1
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = 0
@@ -114129,7 +114342,7 @@ end
 								cinematic.world_cc_enabled = true
 								cinematic.world_cc_brightness = 0.04
 								cinematic.world_cc_contrast = 0.2
-								cinematic.world_cc_saturation = R[118][2] -- K[2] = 0.25
+								cinematic.world_cc_saturation = R[118][2]  
 								cinematic.world_cc_tint = Color3.fromRGB(220, 200, 255)
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.34
@@ -114150,16 +114363,16 @@ end
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 5
 								cinematic.world_sunrays_enabled = true
-								cinematic.world_sunrays_intensity = R[118][2] -- K[2] = 0.25
+								cinematic.world_sunrays_intensity = R[118][2]  
 								cinematic.world_sunrays_spread = 0.75
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 1.1
 								cinematic.world_env_specular = 1.35
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = 0.18
 								R[23]["Neon Glow"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.07
 								cinematic.world_cc_contrast = 0.12
 								cinematic.world_cc_saturation = 0.18
@@ -114198,7 +114411,7 @@ end
 								cinematic.world_cc_contrast = 0.14
 								cinematic.world_cc_saturation = 0.08
 								cinematic.world_cc_tint = Color3.fromRGB(170, 200, 250)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.4
 								cinematic.world_atm_offset = 0.27
 								cinematic.world_atm_glare = 0.3
@@ -114206,7 +114419,7 @@ end
 								cinematic.world_atm_tint = Color3.fromRGB(140, 170, 220)
 								R[7] = Color3.fromRGB
 								cinematic.world_atm_decay = R[7](50, 70, 120)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 0.75
 								cinematic.world_bloom_size = 28
 								cinematic.world_bloom_threshold = 0.88
@@ -114217,9 +114430,9 @@ end
 								cinematic.world_dof_radius = 24
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 6
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.15
-								cinematic.world_sunrays_spread = R[118][172] -- K[172] = 0.5
+								cinematic.world_sunrays_spread = R[118][172]  
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 0.95
 								cinematic.world_env_specular = 1.05
@@ -114236,18 +114449,18 @@ end
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.35
 								cinematic.world_atm_offset = 0.22
-								cinematic.world_atm_glare = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_atm_glare = R[118][36]  
 								cinematic.world_atm_haze = 1.5
 								cinematic.world_atm_tint = Color3.fromRGB(160, 160, 170)
 								R[3] = Color3.fromRGB(40, 40, 50)
 								cinematic.world_atm_decay = R[3]
 								cinematic.world_bloom_enabled = false
-								cinematic.world_bloom_intensity = R[118][2] -- K[2] = 0.25
+								cinematic.world_bloom_intensity = R[118][2]  
 								cinematic.world_bloom_size = 16
 								cinematic.world_bloom_threshold = 1.1
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.45
-								cinematic.world_dof_near = R[118][25] -- K[25] = 0.14999999999999999
+								cinematic.world_dof_near = R[118][25]  
 								cinematic.world_dof_focus = 36
 								cinematic.world_dof_radius = 20
 								cinematic.world_blur_enabled = true
@@ -114255,26 +114468,26 @@ end
 								cinematic.world_sunrays_enabled = false
 								cinematic.world_sunrays_intensity = 0
 								cinematic.world_sunrays_spread = 0.4
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 0.8
 								cinematic.world_env_specular = 1.1
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -0.15
 								R[23].Noir = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.04
 								cinematic.world_cc_contrast = 0.1
 								cinematic.world_cc_saturation = 0.06
 								cinematic.world_cc_tint = Color3.fromRGB(255, 230, 200)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.3
 								cinematic.world_atm_offset = 0.24
 								cinematic.world_atm_glare = 0.35
 								cinematic.world_atm_haze = 1.2
 								cinematic.world_atm_tint = Color3.fromRGB(230, 200, 170)
 								cinematic.world_atm_decay = Color3.fromRGB(120, 90, 70)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 0.7
 								cinematic.world_bloom_size = 26
 								cinematic.world_bloom_threshold = 0.9
@@ -114283,7 +114496,7 @@ end
 								cinematic.world_dof_near = 0.1
 								cinematic.world_dof_focus = 46
 								cinematic.world_dof_radius = 26
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
 								cinematic.world_blur_size = 4
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.22
@@ -114312,7 +114525,7 @@ end
 								cinematic.world_bloom_intensity = 0.65
 								cinematic.world_bloom_size = 26
 								cinematic.world_bloom_threshold = 0.92
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.33
 								cinematic.world_dof_near = 0.1
 								cinematic.world_dof_focus = 46
@@ -114322,27 +114535,27 @@ end
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.18
 								cinematic.world_sunrays_spread = 0.5
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
-								cinematic.world_env_diffuse = R[118][68] -- K[68] = 1
+								cinematic.world_env_enabled = R[118][85]  
+								cinematic.world_env_diffuse = R[118][68]  
 								cinematic.world_env_specular = 1.05
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -0.02
 								R[23]["Cold Film"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.08
 								cinematic.world_cc_contrast = -0.06
 								cinematic.world_cc_saturation = -0.04
 								cinematic.world_cc_tint = Color3.fromRGB(235, 240, 248)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.55
-								cinematic.world_atm_offset = R[118][97] -- K[97] = 0.34999999999999998
+								cinematic.world_atm_offset = R[118][97]  
 								cinematic.world_atm_glare = 0.2
 								cinematic.world_atm_haze = 3.2
 								cinematic.world_atm_tint = Color3.fromRGB(210, 215, 225)
 								cinematic.world_atm_decay = Color3.fromRGB(140, 145, 155)
 								cinematic.world_bloom_enabled = true
-								cinematic.world_bloom_intensity = R[118][172] -- K[172] = 0.5
+								cinematic.world_bloom_intensity = R[118][172]  
 								cinematic.world_bloom_size = 30
 								cinematic.world_bloom_threshold = 0.95
 								cinematic.world_dof_enabled = true
@@ -114350,7 +114563,7 @@ end
 								cinematic.world_dof_near = 0.08
 								cinematic.world_dof_focus = 30
 								cinematic.world_dof_radius = 36
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
 								cinematic.world_blur_size = 9
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.1
@@ -114358,7 +114571,7 @@ end
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 1.2
 								cinematic.world_env_specular = 0.7
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = 0.1
 								cinematic.world_weather_enabled = true
 								cinematic.world_weather_type = "Fog"
@@ -114371,7 +114584,7 @@ end
 								cinematic.world_cc_saturation = 0.14
 								cinematic.world_cc_tint = Color3.fromRGB(255, 225, 180)
 								cinematic.world_atm_enabled = true
-								cinematic.world_atm_density = R[118][2] -- K[2] = 0.25
+								cinematic.world_atm_density = R[118][2]  
 								cinematic.world_atm_offset = 0.2
 								cinematic.world_atm_glare = 0.85
 								cinematic.world_atm_haze = 1.8
@@ -114392,7 +114605,7 @@ end
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.45
 								cinematic.world_sunrays_spread = 0.8
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 1.25
 								cinematic.world_env_specular = 1
 								cinematic.world_ltg_exposure = true
@@ -114400,7 +114613,7 @@ end
 								cinematic.world_ltg_exposure_val = 0.2
 								R[23]["Desert Heat"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.05
 								cinematic.world_cc_contrast = 0.1
 								cinematic.world_cc_saturation = -0.12
@@ -114412,7 +114625,7 @@ end
 								cinematic.world_atm_haze = 1.8
 								R[3] = Color3.fromRGB(200, 225, 245)
 								cinematic.world_atm_tint = R[3]
-								cinematic.world_atm_decay = Color3.fromRGB(100, R[118][113], 160) -- K[113] = 130
+								cinematic.world_atm_decay = Color3.fromRGB(100, R[118][113], 160)  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.85
 								cinematic.world_bloom_size = 30
@@ -114443,17 +114656,17 @@ end
 								cinematic.world_cc_contrast = 0.24
 								cinematic.world_cc_saturation = 0.22
 								cinematic.world_cc_tint = Color3.fromRGB(240, 70, 190)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.42
 								cinematic.world_atm_offset = 0.28
 								cinematic.world_atm_glare = 0.55
-								cinematic.world_atm_haze = R[118][40] -- K[40] = 2
-								cinematic.world_atm_tint = Color3.fromRGB(80, R[118][153], 90) -- K[153] = 20
+								cinematic.world_atm_haze = R[118][40]  
+								cinematic.world_atm_tint = Color3.fromRGB(80, R[118][153], 90)  
 								cinematic.world_atm_decay = Color3.fromRGB(40, 0, 60)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 1.7
 								cinematic.world_bloom_size = 44
-								cinematic.world_bloom_threshold = R[118][172] -- K[172] = 0.5
+								cinematic.world_bloom_threshold = R[118][172]  
 								cinematic.world_dof_enabled = true
 								cinematic.world_dof_far = 0.44
 								cinematic.world_dof_near = 0.14
@@ -114467,8 +114680,8 @@ end
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 1.05
 								cinematic.world_env_specular = 1.4
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
-								cinematic.world_ltg_exposure_val = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_ltg_exposure = R[118][85]  
+								cinematic.world_ltg_exposure_val = R[118][36]  
 								R[23].Cyberpunk = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
@@ -114476,16 +114689,16 @@ end
 								cinematic.world_cc_contrast = 0.12
 								cinematic.world_cc_saturation = 0.16
 								cinematic.world_cc_tint = Color3.fromRGB(190, 250, 200)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.3
 								cinematic.world_atm_offset = 0.24
-								cinematic.world_atm_glare = R[118][97] -- K[97] = 0.34999999999999998
+								cinematic.world_atm_glare = R[118][97]  
 								cinematic.world_atm_haze = 1.3
 								cinematic.world_atm_tint = Color3.fromRGB(160, 220, 170)
 								R[3] = Color3.fromRGB(40, 90, 55)
 								vV = R[1]
 								cinematic.world_atm_decay = R[3]
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 0.9
 								cinematic.world_bloom_size = 30
 								cinematic.world_bloom_threshold = 0.78
@@ -114495,7 +114708,7 @@ end
 								cinematic.world_dof_focus = 45
 								cinematic.world_dof_radius = 26
 								cinematic.world_blur_enabled = true
-								cinematic.world_blur_size = R[118][38] -- K[38] = 4
+								cinematic.world_blur_size = R[118][38]  
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.22
 								cinematic.world_sunrays_spread = 0.55
@@ -114523,10 +114736,10 @@ end
 								cinematic.world_bloom_size = 36
 								cinematic.world_bloom_threshold = 0.65
 								cinematic.world_dof_enabled = true
-								cinematic.world_dof_far = R[118][172] -- K[172] = 0.5
+								cinematic.world_dof_far = R[118][172]  
 								cinematic.world_dof_near = 0.15
 								cinematic.world_dof_focus = 34
-								cinematic.world_dof_radius = R[118][153] -- K[153] = 20
+								cinematic.world_dof_radius = R[118][153]  
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 7
 								cinematic.world_sunrays_enabled = false
@@ -114536,7 +114749,7 @@ end
 								cinematic.world_env_diffuse = 0.9
 								cinematic.world_env_specular = 1.2
 								cinematic.world_ltg_exposure = true
-								cinematic.world_ltg_exposure_val = -R[118][173] -- K[173] = 0.050000000000000003
+								cinematic.world_ltg_exposure_val = -R[118][173]  
 								R[23]["Ruby Night"] = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
@@ -114572,13 +114785,13 @@ end
 								cinematic.world_ltg_exposure_val = 0.08
 								R[23]["Teal & Orange"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.08
 								cinematic.world_cc_contrast = -0.04
 								cinematic.world_cc_saturation = 0.14
 								R[7] = Color3.fromRGB
 								cinematic.world_cc_tint = R[7](230, 245, 255)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.34
 								cinematic.world_atm_offset = 0.28
 								cinematic.world_atm_glare = 0.4
@@ -114589,14 +114802,14 @@ end
 								cinematic.world_bloom_intensity = 0.95
 								cinematic.world_bloom_size = 34
 								cinematic.world_bloom_threshold = 0.78
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.42
 								cinematic.world_dof_near = 0.08
 								cinematic.world_dof_focus = 40
 								cinematic.world_dof_radius = 32
 								cinematic.world_blur_enabled = true
-								cinematic.world_blur_size = R[118][118] -- K[118] = 8
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_size = R[118][118]  
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.2
 								cinematic.world_sunrays_spread = 0.65
 								cinematic.world_env_enabled = true
@@ -114606,12 +114819,12 @@ end
 								cinematic.world_ltg_exposure_val = 0.12
 								R[23]["Pastel Soft"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0
 								cinematic.world_cc_contrast = 0.35
 								cinematic.world_cc_saturation = 0.04
 								cinematic.world_cc_tint = Color3.fromRGB(255, 255, 255)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.22
 								cinematic.world_atm_offset = 0.18
 								cinematic.world_atm_glare = 0.2
@@ -114623,13 +114836,13 @@ end
 								cinematic.world_bloom_size = 22
 								cinematic.world_bloom_threshold = 0.95
 								cinematic.world_dof_enabled = true
-								cinematic.world_dof_far = R[118][2] -- K[2] = 0.25
+								cinematic.world_dof_far = R[118][2]  
 								cinematic.world_dof_near = 0.08
 								cinematic.world_dof_focus = 48
 								cinematic.world_dof_radius = 18
 								cinematic.world_blur_enabled = false
 								cinematic.world_blur_size = 0
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.15
 								cinematic.world_sunrays_spread = 0.45
 								cinematic.world_env_enabled = true
@@ -114639,23 +114852,23 @@ end
 								cinematic.world_ltg_exposure_val = -0.08
 								R[23]["High Contrast"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
-								cinematic.world_cc_brightness = R[118][173] -- K[173] = 0.050000000000000003
+								cinematic.world_cc_enabled = R[118][85]  
+								cinematic.world_cc_brightness = R[118][173]  
 								cinematic.world_cc_contrast = -0.16
 								cinematic.world_cc_saturation = -0.04
 								cinematic.world_cc_tint = Color3.fromRGB(240, 242, 248)
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.36
 								cinematic.world_atm_offset = 0.28
-								cinematic.world_atm_glare = R[118][2] -- K[2] = 0.25
+								cinematic.world_atm_glare = R[118][2]  
 								cinematic.world_atm_haze = 1.6
 								cinematic.world_atm_tint = Color3.fromRGB(210, 212, 220)
 								cinematic.world_atm_decay = Color3.fromRGB(130, 132, 140)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 0.45
 								cinematic.world_bloom_size = 28
 								cinematic.world_bloom_threshold = 1
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.3
 								cinematic.world_dof_near = 0.08
 								cinematic.world_dof_focus = 46
@@ -114677,7 +114890,7 @@ end
 								cinematic.world_cc_contrast = 0.22
 								cinematic.world_cc_saturation = -0.28
 								cinematic.world_cc_tint = Color3.fromRGB(230, 230, 225)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.28
 								cinematic.world_atm_offset = 0.22
 								cinematic.world_atm_glare = 0.15
@@ -114690,7 +114903,7 @@ end
 								cinematic.world_bloom_threshold = 1.05
 								cinematic.world_dof_enabled = true
 								cinematic.world_dof_far = 0.3
-								cinematic.world_dof_near = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_dof_near = R[118][36]  
 								cinematic.world_dof_focus = 45
 								cinematic.world_dof_radius = 24
 								cinematic.world_blur_enabled = true
@@ -114699,7 +114912,7 @@ end
 								R[1] = 760264846
 								cinematic.world_sunrays_intensity = 0.1
 								cinematic.world_sunrays_spread = 0.4
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 0.95
 								cinematic.world_env_specular = 1.15
 								cinematic.world_ltg_exposure = true
@@ -114711,12 +114924,12 @@ end
 								cinematic.world_cc_contrast = 0.1
 								cinematic.world_cc_saturation = -0.2
 								cinematic.world_cc_tint = Color3.fromRGB(250, 210, 155)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.3
 								cinematic.world_atm_offset = 0.24
 								cinematic.world_atm_glare = 0.3
 								cinematic.world_atm_haze = 1.2
-								cinematic.world_atm_tint = Color3.fromRGB(220, 180, R[118][113]) -- K[113] = 130
+								cinematic.world_atm_tint = Color3.fromRGB(220, 180, R[118][113])  
 								cinematic.world_atm_decay = Color3.fromRGB(120, 80, 40)
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.6
@@ -114724,18 +114937,18 @@ end
 								cinematic.world_bloom_threshold = 0.9
 								cinematic.world_dof_enabled = true
 								cinematic.world_dof_far = 0.34
-								cinematic.world_dof_near = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_dof_near = R[118][36]  
 								cinematic.world_dof_focus = 44
 								cinematic.world_dof_radius = 26
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
-								cinematic.world_blur_size = R[118][38] -- K[38] = 4
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
+								cinematic.world_blur_size = R[118][38]  
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.2
 								cinematic.world_sunrays_spread = 0.5
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 1.05
 								cinematic.world_env_specular = 0.9
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = 0.04
 								R[23].Sepia = cinematic
 								cinematic = {}
@@ -114778,16 +114991,16 @@ end
 								cinematic.world_cc_brightness = -0.14
 								cinematic.world_cc_contrast = 0.3
 								cinematic.world_cc_saturation = -0.35
-								cinematic.world_cc_tint = Color3.fromRGB(160, 190, R[118][143]) -- K[143] = 150
+								cinematic.world_cc_tint = Color3.fromRGB(160, 190, R[118][143])  
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.55
 								cinematic.world_atm_offset = 0.32
 								cinematic.world_atm_glare = 0.1
-								cinematic.world_atm_haze = R[118][187] -- K[187] = 3
+								cinematic.world_atm_haze = R[118][187]  
 								cinematic.world_atm_tint = Color3.fromRGB(40, 55, 40)
 								R[7] = Color3.fromRGB
-								R[4] = R[118][137] -- K[137] = 10
-								R[6] = R[118][137] -- K[137] = 10
+								R[4] = R[118][137]  
+								R[6] = R[118][137]  
 								cinematic.world_atm_decay = R[7](R[4], 20, R[6])
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.35
@@ -114817,7 +115030,7 @@ end
 								cinematic.world_cc_brightness = 0.05
 								cinematic.world_cc_contrast = 0.08
 								cinematic.world_cc_saturation = 0.12
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], R[118][56], 248) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], R[118][56], 248)  
 								R[1] = 3446456854
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.2
@@ -114825,18 +115038,18 @@ end
 								cinematic.world_atm_glare = 0.45
 								cinematic.world_atm_haze = 0.7
 								cinematic.world_atm_tint = Color3.fromRGB(210, 220, 235)
-								cinematic.world_atm_decay = Color3.fromRGB(120, 130, R[118][143]) -- K[143] = 150
+								cinematic.world_atm_decay = Color3.fromRGB(120, 130, R[118][143])  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.55
 								cinematic.world_bloom_size = 24
 								cinematic.world_bloom_threshold = 0.9
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.15
 								cinematic.world_dof_near = 0.04
-								cinematic.world_dof_focus = R[118][65] -- K[65] = 60
+								cinematic.world_dof_focus = R[118][65]  
 								cinematic.world_dof_radius = 30
 								cinematic.world_blur_enabled = false
-								cinematic.world_blur_size = R[118][1] -- K[1] = 0
+								cinematic.world_blur_size = R[118][1]  
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.28
 								cinematic.world_sunrays_spread = 0.55
@@ -114844,10 +115057,10 @@ end
 								cinematic.world_env_diffuse = 1.15
 								cinematic.world_env_specular = 1.1
 								cinematic.world_ltg_exposure = true
-								cinematic.world_ltg_exposure_val = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_ltg_exposure_val = R[118][36]  
 								R[23]["Clean Day"] = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.02
 								cinematic.world_cc_contrast = 0
 								cinematic.world_cc_saturation = -0.1
@@ -114858,7 +115071,7 @@ end
 								cinematic.world_atm_glare = 0.05
 								cinematic.world_atm_haze = 2.2
 								cinematic.world_atm_tint = Color3.fromRGB(170, 175, 185)
-								cinematic.world_atm_decay = Color3.fromRGB(R[118][39], 95, 105) -- K[39] = 90
+								cinematic.world_atm_decay = Color3.fromRGB(R[118][39], 95, 105)  
 								cinematic.world_bloom_enabled = false
 								cinematic.world_bloom_intensity = 0.3
 								cinematic.world_bloom_size = 18
@@ -114868,18 +115081,18 @@ end
 								cinematic.world_dof_near = 0.1
 								cinematic.world_dof_focus = 42
 								cinematic.world_dof_radius = 28
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
 								cinematic.world_blur_size = 5
 								cinematic.world_sunrays_enabled = false
 								cinematic.world_sunrays_intensity = 0
 								cinematic.world_sunrays_spread = 0.4
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 1.05
-								R[4] = R[118][192] -- K[192] = 0.80000000000000004
+								R[4] = R[118][192]  
 								cinematic.world_env_specular = R[4]
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = -0.02
-								cinematic.world_weather_enabled = R[118][85] -- K[85] = true
+								cinematic.world_weather_enabled = R[118][85]  
 								cinematic.world_weather_type = "Mist"
 								cinematic.world_weather_density = 55
 								R[23].Overcast = cinematic
@@ -114897,7 +115110,7 @@ end
 								cinematic.world_atm_haze = 1.9
 								cinematic.world_atm_tint = Color3.fromRGB(255, 140, 80)
 								cinematic.world_atm_decay = Color3.fromRGB(160, 60, 30)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 1.45
 								cinematic.world_bloom_size = 40
 								cinematic.world_bloom_threshold = 0.6
@@ -114933,11 +115146,11 @@ end
 								cinematic.world_atm_tint = Color3.fromRGB(100, 120, 170)
 								R[3] = Color3.fromRGB(30, 40, 80)
 								cinematic.world_atm_decay = R[3]
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 0.7
 								cinematic.world_bloom_size = 28
 								cinematic.world_bloom_threshold = 0.85
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.42
 								cinematic.world_dof_near = 0.12
 								cinematic.world_dof_focus = 40
@@ -114945,7 +115158,7 @@ end
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 5
 								cinematic.world_sunrays_enabled = false
-								cinematic.world_sunrays_intensity = R[118][1] -- K[1] = 0
+								cinematic.world_sunrays_intensity = R[118][1]  
 								cinematic.world_sunrays_spread = 0.4
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 0.9
@@ -114959,7 +115172,7 @@ end
 								cinematic.world_cc_contrast = 0.16
 								cinematic.world_cc_saturation = 0.22
 								cinematic.world_cc_tint = Color3.fromRGB(160, 250, 60)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.36
 								cinematic.world_atm_offset = 0.26
 								cinematic.world_atm_glare = 0.45
@@ -114992,7 +115205,7 @@ end
 								cinematic.world_cc_brightness = 0.07
 								cinematic.world_cc_contrast = 0.08
 								cinematic.world_cc_saturation = 0.32
-								cinematic.world_cc_tint = Color3.fromRGB(170, 230, R[118][56]) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(170, 230, R[118][56])  
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.3
 								cinematic.world_atm_offset = 0.26
@@ -115001,20 +115214,20 @@ end
 								R[7] = Color3.fromRGB
 								cinematic.world_atm_tint = R[7](255, 180, 220)
 								R[7] = Color3.fromRGB
-								cinematic.world_atm_decay = R[7](120, R[118][81], 230) -- K[81] = 180
+								cinematic.world_atm_decay = R[7](120, R[118][81], 230)  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 1.2
 								cinematic.world_bloom_size = 36
 								cinematic.world_bloom_threshold = 0.68
 								cinematic.world_dof_enabled = true
 								cinematic.world_dof_far = 0.34
-								cinematic.world_dof_near = R[118][36] -- K[36] = 0.10000000000000001
+								cinematic.world_dof_near = R[118][36]  
 								cinematic.world_dof_focus = 44
 								cinematic.world_dof_radius = 28
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
 								cinematic.world_blur_size = 6
 								cinematic.world_sunrays_enabled = true
-								cinematic.world_sunrays_intensity = R[118][2] -- K[2] = 0.25
+								cinematic.world_sunrays_intensity = R[118][2]  
 								cinematic.world_sunrays_spread = 0.65
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 1.15
@@ -115047,22 +115260,22 @@ end
 								cinematic.world_dof_radius = 22
 								cinematic.world_blur_enabled = false
 								cinematic.world_blur_size = 0
-								cinematic.world_sunrays_enabled = R[118][85] -- K[85] = true
+								cinematic.world_sunrays_enabled = R[118][85]  
 								cinematic.world_sunrays_intensity = 0.15
 								cinematic.world_sunrays_spread = 0.45
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 1
 								cinematic.world_env_specular = 1.05
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = 0
 								R[23].Documentary = cinematic
 								cinematic = {}
-								cinematic.world_cc_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_enabled = R[118][85]  
 								cinematic.world_cc_brightness = 0.03
 								cinematic.world_cc_contrast = 0.18
 								cinematic.world_cc_saturation = 0.1
 								cinematic.world_cc_tint = Color3.fromRGB(250, 240, 255)
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.34
 								cinematic.world_atm_offset = 0.24
 								cinematic.world_atm_glare = 0.4
@@ -115071,7 +115284,7 @@ end
 								cinematic.world_atm_tint = R[7](200, 190, 210)
 								R[7] = Color3.fromRGB
 								cinematic.world_atm_decay = R[7](90, 70, 110)
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 1.05
 								cinematic.world_bloom_size = 38
 								cinematic.world_bloom_threshold = 0.72
@@ -115096,19 +115309,19 @@ end
 								cinematic.world_cc_brightness = -0.02
 								cinematic.world_cc_contrast = 0.22
 								cinematic.world_cc_saturation = 0.08
-								cinematic.world_cc_tint = Color3.fromRGB(80, 240, R[118][31]) -- K[31] = 100
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_tint = Color3.fromRGB(80, 240, R[118][31])  
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.38
 								cinematic.world_atm_offset = 0.26
 								cinematic.world_atm_glare = 0.25
 								cinematic.world_atm_haze = 1.8
 								cinematic.world_atm_tint = Color3.fromRGB(20, 60, 20)
-								cinematic.world_atm_decay = Color3.fromRGB(R[118][1], 40, 0) -- K[1] = 0
+								cinematic.world_atm_decay = Color3.fromRGB(R[118][1], 40, 0)  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.8
 								cinematic.world_bloom_size = 28
 								cinematic.world_bloom_threshold = 0.8
-								cinematic.world_dof_enabled = R[118][85] -- K[85] = true
+								cinematic.world_dof_enabled = R[118][85]  
 								cinematic.world_dof_far = 0.3
 								cinematic.world_dof_near = 0.1
 								cinematic.world_dof_focus = 46
@@ -115116,7 +115329,7 @@ end
 								cinematic.world_blur_enabled = true
 								cinematic.world_blur_size = 3
 								cinematic.world_sunrays_enabled = false
-								cinematic.world_sunrays_intensity = R[118][1] -- K[1] = 0
+								cinematic.world_sunrays_intensity = R[118][1]  
 								cinematic.world_sunrays_spread = 0.4
 								cinematic.world_env_enabled = true
 								cinematic.world_env_diffuse = 0.95
@@ -115129,14 +115342,14 @@ end
 								cinematic.world_cc_brightness = 0.06
 								cinematic.world_cc_contrast = 0.12
 								cinematic.world_cc_saturation = 0.18
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 80, 160) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 80, 160)  
 								cinematic.world_atm_enabled = true
 								cinematic.world_atm_density = 0.32
 								cinematic.world_atm_offset = 0.24
 								cinematic.world_atm_glare = 0.4
 								cinematic.world_atm_haze = 1.4
 								cinematic.world_atm_tint = Color3.fromRGB(255, 120, 160)
-								cinematic.world_atm_decay = Color3.fromRGB(120, R[118][153], 60) -- K[153] = 20
+								cinematic.world_atm_decay = Color3.fromRGB(120, R[118][153], 60)  
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.95
 								cinematic.world_bloom_size = 32
@@ -115147,11 +115360,11 @@ end
 								cinematic.world_dof_focus = 44
 								cinematic.world_dof_radius = 26
 								cinematic.world_blur_enabled = true
-								cinematic.world_blur_size = R[118][38] -- K[38] = 4
+								cinematic.world_blur_size = R[118][38]  
 								cinematic.world_sunrays_enabled = true
 								cinematic.world_sunrays_intensity = 0.2
 								cinematic.world_sunrays_spread = 0.55
-								cinematic.world_env_enabled = R[118][85] -- K[85] = true
+								cinematic.world_env_enabled = R[118][85]  
 								cinematic.world_env_diffuse = 1.1
 								cinematic.world_env_specular = 1.15
 								cinematic.world_ltg_exposure = true
@@ -115162,13 +115375,13 @@ end
 								cinematic.world_cc_brightness = -0.08
 								cinematic.world_cc_contrast = 0.16
 								cinematic.world_cc_saturation = -0.02
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][65], 140, 210) -- K[65] = 60
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][65], 140, 210)  
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_density = 0.5
 								cinematic.world_atm_offset = 0.32
 								cinematic.world_atm_glare = 0.15
 								cinematic.world_atm_haze = 2.8
-								cinematic.world_atm_tint = Color3.fromRGB(R[118][153], 60, 110) -- K[153] = 20
+								cinematic.world_atm_tint = Color3.fromRGB(R[118][153], 60, 110)  
 								cinematic.world_atm_decay = Color3.fromRGB(5, 25, 55)
 								cinematic.world_bloom_enabled = true
 								cinematic.world_bloom_intensity = 0.65
@@ -115179,9 +115392,9 @@ end
 								cinematic.world_dof_near = 0.14
 								cinematic.world_dof_focus = 34
 								cinematic.world_dof_radius = 22
-								cinematic.world_blur_enabled = R[118][85] -- K[85] = true
+								cinematic.world_blur_enabled = R[118][85]  
 								cinematic.world_blur_size = 7
-								cinematic.world_sunrays_enabled = R[118][13] -- K[13] = false
+								cinematic.world_sunrays_enabled = R[118][13]  
 								R[1] = 942256346
 								cinematic.world_sunrays_intensity = 0
 								cinematic.world_sunrays_spread = 0.35
@@ -115189,7 +115402,7 @@ end
 								cinematic.world_env_diffuse = 0.85
 								vC = R[1]
 								cinematic.world_env_specular = 1
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = -0.14
 								cinematic.world_weather_enabled = true
 								cinematic.world_weather_type = "Mist"
@@ -115201,9 +115414,9 @@ end
 								cinematic.world_cc_saturation = 1
 								cinematic.world_cc_contrast = 0
 								cinematic.world_cc_brightness = -0.1
-								R[4] = R[118][85] -- K[85] = true
+								R[4] = R[118][85]  
 								cinematic.world_atm_enabled = R[4]
-								cinematic.world_atm_tint = Color3.fromRGB(R[118][56], 150, 220) -- K[56] = 255
+								cinematic.world_atm_tint = Color3.fromRGB(R[118][56], 150, 220)  
 								cinematic.world_atm_decay = Color3.fromRGB(255, 150, 220)
 								cinematic.world_atm_glare = 4.1
 								cinematic.world_atm_haze = 10
@@ -115214,30 +115427,30 @@ end
 								cinematic.world_bloom_size = 50
 								cinematic.world_bloom_threshold = 0.9
 								cinematic.world_ltg_ambient = true
-								cinematic.world_ltg_ambient_color = Color3.fromRGB(R[118][56], R[118][56], R[118][56]) -- K[56] = 255
+								cinematic.world_ltg_ambient_color = Color3.fromRGB(R[118][56], R[118][56], R[118][56])  
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -1.1
 								cinematic.world_ltg_brightness = true
 								cinematic.world_ltg_brightness_val = 1.7
-								cinematic.world_ltg_clock = R[118][85] -- K[85] = true
+								cinematic.world_ltg_clock = R[118][85]  
 								cinematic.world_ltg_clock_val = 0
 								cinematic.world_skybox_enabled = true
 								cinematic.world_skybox_mode = "Heaven"
-								cinematic.world_weather_enabled = R[118][85] -- K[85] = true
+								cinematic.world_weather_enabled = R[118][85]  
 								cinematic.world_weather_type = "Mist"
 								cinematic.world_weather_density = 45
 								R[23].Heaven = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255)  
 								cinematic.world_cc_saturation = 1
 								cinematic.world_cc_contrast = 0
 								cinematic.world_cc_brightness = -0.09
 								cinematic.world_atm_enabled = true
 								R[7] = Color3.fromRGB
-								R[4] = R[118][56] -- K[56] = 255
+								R[4] = R[118][56]  
 								cinematic.world_atm_tint = R[7](R[4], 150, 220)
-								cinematic.world_atm_decay = Color3.fromRGB(R[118][56], 150, 220) -- K[56] = 255
+								cinematic.world_atm_decay = Color3.fromRGB(R[118][56], 150, 220)  
 								cinematic.world_atm_glare = 4.1
 								cinematic.world_atm_haze = 10
 								cinematic.world_atm_offset = 0.4
@@ -115247,13 +115460,13 @@ end
 								cinematic.world_bloom_size = 50
 								cinematic.world_bloom_threshold = 0.85
 								cinematic.world_sunrays_enabled = false
-								cinematic.world_sunrays_intensity = R[118][2] -- K[2] = 0.25
-								cinematic.world_sunrays_spread = R[118][68] -- K[68] = 1
-								cinematic.world_ltg_ambient = R[118][85] -- K[85] = true
+								cinematic.world_sunrays_intensity = R[118][2]  
+								cinematic.world_sunrays_spread = R[118][68]  
+								cinematic.world_ltg_ambient = R[118][85]  
 								cinematic.world_ltg_ambient_color = Color3.fromRGB(255, 255, 255)
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -1.1
-								cinematic.world_ltg_brightness = R[118][85] -- K[85] = true
+								cinematic.world_ltg_brightness = R[118][85]  
 								cinematic.world_ltg_brightness_val = 1.7
 								cinematic.world_ltg_clock = false
 								cinematic.world_ltg_shadows = true
@@ -115268,16 +115481,16 @@ end
 								R[23]["Heaven Rain"] = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255) -- K[56] = 255
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][56], 255, 255)  
 								cinematic.world_cc_saturation = 1
-								cinematic.world_cc_contrast = R[118][1] -- K[1] = 0
+								cinematic.world_cc_contrast = R[118][1]  
 								cinematic.world_cc_brightness = -0.09
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
-								cinematic.world_atm_tint = Color3.fromRGB(R[118][56], 150, 220) -- K[56] = 255
+								cinematic.world_atm_enabled = R[118][85]  
+								cinematic.world_atm_tint = Color3.fromRGB(R[118][56], 150, 220)  
 								R[3] = Color3.fromRGB(255, 150, 220)
 								cinematic.world_atm_decay = R[3]
 								cinematic.world_atm_glare = 4.1
-								cinematic.world_atm_haze = R[118][137] -- K[137] = 10
+								cinematic.world_atm_haze = R[118][137]  
 								cinematic.world_atm_offset = 0.4
 								cinematic.world_atm_density = 0.4
 								cinematic.world_bloom_enabled = true
@@ -115288,25 +115501,25 @@ end
 								cinematic.world_sunrays_intensity = 0.25
 								cinematic.world_sunrays_spread = 1
 								cinematic.world_ltg_ambient = true
-								cinematic.world_ltg_ambient_color = Color3.fromRGB(255, R[118][56], 255) -- K[56] = 255
+								cinematic.world_ltg_ambient_color = Color3.fromRGB(255, R[118][56], 255)  
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -1.1
-								cinematic.world_ltg_brightness = R[118][85] -- K[85] = true
+								cinematic.world_ltg_brightness = R[118][85]  
 								cinematic.world_ltg_brightness_val = 1.7
 								cinematic.world_ltg_clock = false
 								cinematic.world_ltg_shadows = true
-								cinematic.world_skybox_enabled = R[118][85] -- K[85] = true
+								cinematic.world_skybox_enabled = R[118][85]  
 								cinematic.world_skybox_mode = "Heaven"
 								cinematic.world_weather_enabled = false
-								cinematic.world_blur_enabled = R[118][13] -- K[13] = false
+								cinematic.world_blur_enabled = R[118][13]  
 								R[23].Blowout = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
-								cinematic.world_cc_tint = Color3.fromRGB(R[118][143], 190, 255) -- K[143] = 150
+								cinematic.world_cc_tint = Color3.fromRGB(R[118][143], 190, 255)  
 								cinematic.world_cc_saturation = -0.05
 								cinematic.world_cc_contrast = 0.08
 								cinematic.world_cc_brightness = -0.04
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_tint = Color3.fromRGB(120, 160, 220)
 								cinematic.world_atm_decay = Color3.fromRGB(60, 95, 160)
 								cinematic.world_atm_glare = 2
@@ -115319,12 +115532,12 @@ end
 								cinematic.world_bloom_threshold = 0.95
 								cinematic.world_ltg_ambient = true
 								cinematic.world_ltg_ambient_color = Color3.fromRGB(90, 120, 185)
-								cinematic.world_ltg_colorshift_top = R[118][85] -- K[85] = true
+								cinematic.world_ltg_colorshift_top = R[118][85]  
 								cinematic.world_ltg_colorshift_top_color = Color3.fromRGB(120, 165, 235)
 								cinematic.world_ltg_colorshift_bottom = true
 								cinematic.world_ltg_colorshift_bottom_color = Color3.fromRGB(35, 55, 100)
 								cinematic.world_ltg_fog_start = true
-								cinematic.world_ltg_fog_start_val = R[118][65] -- K[65] = 60
+								cinematic.world_ltg_fog_start_val = R[118][65]  
 								cinematic.world_ltg_fog_end = true
 								cinematic.world_ltg_fog_end_val = 950
 								cinematic.world_ltg_fog_color = Color3.fromRGB(80, 120, 185)
@@ -115332,21 +115545,21 @@ end
 								cinematic.world_ltg_exposure = true
 								cinematic.world_ltg_exposure_val = -0.2
 								cinematic.world_ltg_brightness = true
-								cinematic.world_ltg_brightness_val = R[118][40] -- K[40] = 2
+								cinematic.world_ltg_brightness_val = R[118][40]  
 								cinematic.world_ltg_clock = true
 								cinematic.world_ltg_clock_val = 15
 								cinematic.world_skybox_enabled = true
 								cinematic.world_skybox_mode = "Ethereal"
 								cinematic.world_weather_enabled = true
 								cinematic.world_weather_type = "Rain"
-								cinematic.world_weather_density = R[118][39] -- K[39] = 90
+								cinematic.world_weather_density = R[118][39]  
 								R[23].Azure = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
 								cinematic.world_cc_tint = Color3.fromRGB(210, 225, 255)
-								cinematic.world_cc_saturation = R[118][173] -- K[173] = 0.050000000000000003
+								cinematic.world_cc_saturation = R[118][173]  
 								cinematic.world_cc_contrast = 0.12
-								cinematic.world_cc_brightness = R[118][1] -- K[1] = 0
+								cinematic.world_cc_brightness = R[118][1]  
 								cinematic.world_atm_enabled = false
 								cinematic.world_bloom_enabled = false
 								cinematic.world_sunrays_enabled = false
@@ -115362,7 +115575,7 @@ end
 								cinematic.world_ltg_shadows = false
 								cinematic.world_skybox_enabled = true
 								cinematic.world_skybox_mode = "Cloudy"
-								cinematic.world_weather_enabled = R[118][13] -- K[13] = false
+								cinematic.world_weather_enabled = R[118][13]  
 								R[23].Performance = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
@@ -115377,7 +115590,7 @@ end
 								cinematic.world_atm_haze = 4
 								cinematic.world_atm_offset = 0.3
 								cinematic.world_atm_density = 0.4
-								cinematic.world_bloom_enabled = R[118][85] -- K[85] = true
+								cinematic.world_bloom_enabled = R[118][85]  
 								cinematic.world_bloom_intensity = 1.2
 								R[1] = 868822885
 								cinematic.world_bloom_size = 46
@@ -115386,36 +115599,36 @@ end
 								cinematic.world_sunrays_intensity = 0.25
 								cinematic.world_sunrays_spread = 1
 								cinematic.world_ltg_ambient = true
-								cinematic.world_ltg_ambient_color = Color3.fromRGB(150, 70, R[118][65]) -- K[65] = 60
+								cinematic.world_ltg_ambient_color = Color3.fromRGB(150, 70, R[118][65])  
 								cinematic.world_ltg_colorshift_top = true
 								cinematic.world_ltg_colorshift_top_color = Color3.fromRGB(235, 130, 110)
 								cinematic.world_ltg_colorshift_bottom = true
-								cinematic.world_ltg_colorshift_bottom_color = Color3.fromRGB(90, R[118][11], R[118][11]) -- K[11] = 25
-								cinematic.world_ltg_fog_start = R[118][85] -- K[85] = true
+								cinematic.world_ltg_colorshift_bottom_color = Color3.fromRGB(90, R[118][11], R[118][11])  
+								cinematic.world_ltg_fog_start = R[118][85]  
 								cinematic.world_ltg_fog_start_val = 50
 								cinematic.world_ltg_fog_end = true
 								cinematic.world_ltg_fog_end_val = 900
-								cinematic.world_ltg_fog_color = Color3.fromRGB(150, R[118][65], 50) -- K[65] = 60
+								cinematic.world_ltg_fog_color = Color3.fromRGB(150, R[118][65], 50)  
 								cinematic.world_ltg_fog_color_enabled = true
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
-								cinematic.world_ltg_exposure_val = -R[118][25] -- K[25] = 0.14999999999999999
-								cinematic.world_ltg_brightness = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
+								cinematic.world_ltg_exposure_val = -R[118][25]  
+								cinematic.world_ltg_brightness = R[118][85]  
 								cinematic.world_ltg_brightness_val = 1.8
 								cinematic.world_ltg_clock = true
 								cinematic.world_ltg_clock_val = 17
 								cinematic.world_skybox_enabled = true
 								cinematic.world_skybox_mode = "SunSet"
-								cinematic.world_weather_enabled = R[118][85] -- K[85] = true
+								cinematic.world_weather_enabled = R[118][85]  
 								cinematic.world_weather_type = "Fog"
 								cinematic.world_weather_density = 55
 								R[23].Crimson = cinematic
 								cinematic = {}
 								cinematic.world_cc_enabled = true
 								cinematic.world_cc_tint = Color3.fromRGB(180, 255, 170)
-								cinematic.world_cc_saturation = R[118][25] -- K[25] = 0.14999999999999999
+								cinematic.world_cc_saturation = R[118][25]  
 								cinematic.world_cc_contrast = 0.1
 								cinematic.world_cc_brightness = -0.02
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_tint = Color3.fromRGB(120, 200, 110)
 								cinematic.world_atm_decay = Color3.fromRGB(45, 110, 40)
 								cinematic.world_atm_glare = 2.4
@@ -115424,29 +115637,29 @@ end
 								vV = R[1]
 								cinematic.world_atm_density = 0.42
 								cinematic.world_bloom_enabled = true
-								cinematic.world_bloom_intensity = R[118][68] -- K[68] = 1
+								cinematic.world_bloom_intensity = R[118][68]  
 								cinematic.world_bloom_size = 42
 								cinematic.world_bloom_threshold = 0.92
 								cinematic.world_ltg_ambient = true
 								cinematic.world_ltg_ambient_color = Color3.fromRGB(80, 150, 70)
 								cinematic.world_ltg_colorshift_top = true
 								cinematic.world_ltg_colorshift_top_color = Color3.fromRGB(150, 220, 120)
-								cinematic.world_ltg_colorshift_bottom = R[118][85] -- K[85] = true
+								cinematic.world_ltg_colorshift_bottom = R[118][85]  
 								cinematic.world_ltg_colorshift_bottom_color = Color3.fromRGB(30, 70, 30)
 								r1_20 = 1737645770
-								cinematic.world_ltg_fog_start = R[118][85] -- K[85] = true
+								cinematic.world_ltg_fog_start = R[118][85]  
 								cinematic.world_ltg_fog_start_val = 40
-								cinematic.world_ltg_fog_end = R[118][85] -- K[85] = true
+								cinematic.world_ltg_fog_end = R[118][85]  
 								cinematic.world_ltg_fog_end_val = 800
 								cinematic.world_ltg_fog_color = Color3.fromRGB(70, 140, 60)
-								cinematic.world_ltg_fog_color_enabled = R[118][85] -- K[85] = true
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_fog_color_enabled = R[118][85]  
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = -0.1
-								cinematic.world_ltg_brightness = R[118][85] -- K[85] = true
+								cinematic.world_ltg_brightness = R[118][85]  
 								cinematic.world_ltg_brightness_val = 1.9
-								cinematic.world_ltg_clock = R[118][85] -- K[85] = true
+								cinematic.world_ltg_clock = R[118][85]  
 								cinematic.world_ltg_clock_val = 13
-								cinematic.world_skybox_enabled = R[118][85] -- K[85] = true
+								cinematic.world_skybox_enabled = R[118][85]  
 								cinematic.world_skybox_mode = "Pink Clouds"
 								cinematic.world_weather_enabled = true
 								cinematic.world_weather_type = "Fog"
@@ -115455,13 +115668,13 @@ end
 								cinematic = {}
 								cinematic.world_cc_enabled = true
 								R[7] = Color3.fromRGB
-								cinematic.world_cc_tint = R[7](140, R[118][143], 200) -- K[143] = 150
+								cinematic.world_cc_tint = R[7](140, R[118][143], 200)  
 								cinematic.world_cc_saturation = -0.1
-								cinematic.world_cc_contrast = R[118][25] -- K[25] = 0.14999999999999999
+								cinematic.world_cc_contrast = R[118][25]  
 								cinematic.world_cc_brightness = -0.08
-								cinematic.world_atm_enabled = R[118][85] -- K[85] = true
+								cinematic.world_atm_enabled = R[118][85]  
 								cinematic.world_atm_tint = Color3.fromRGB(70, 80, 130)
-								cinematic.world_atm_decay = Color3.fromRGB(R[118][153], R[118][11], 55) -- K[11] = 25; K[153] = 20
+								cinematic.world_atm_decay = Color3.fromRGB(R[118][153], R[118][11], 55)  
 								cinematic.world_atm_glare = 1.5
 								cinematic.world_atm_haze = 6
 								cinematic.world_atm_offset = 0.35
@@ -115472,17 +115685,17 @@ end
 								cinematic.world_bloom_threshold = 0.94
 								cinematic.world_ltg_ambient = true
 								cinematic.world_ltg_ambient_color = Color3.fromRGB(45, 55, 95)
-								cinematic.world_ltg_colorshift_top = R[118][85] -- K[85] = true
+								cinematic.world_ltg_colorshift_top = R[118][85]  
 								cinematic.world_ltg_colorshift_top_color = Color3.fromRGB(80, 95, 160)
 								cinematic.world_ltg_colorshift_bottom = true
 								cinematic.world_ltg_colorshift_bottom_color = Color3.fromRGB(15, 20, 45)
 								cinematic.world_ltg_fog_start = true
 								cinematic.world_ltg_fog_start_val = 70
-								cinematic.world_ltg_fog_end = R[118][85] -- K[85] = true
+								cinematic.world_ltg_fog_end = R[118][85]  
 								cinematic.world_ltg_fog_end_val = 1000
 								cinematic.world_ltg_fog_color = Color3.fromRGB(40, 50, 90)
 								cinematic.world_ltg_fog_color_enabled = true
-								cinematic.world_ltg_exposure = R[118][85] -- K[85] = true
+								cinematic.world_ltg_exposure = R[118][85]  
 								cinematic.world_ltg_exposure_val = -0.3
 								cinematic.world_ltg_brightness = true
 								cinematic.world_ltg_brightness_val = 1.5
@@ -115496,14 +115709,14 @@ end
 								R[23].Midnight = cinematic
 								CLOSEK(R, 74)
 								R[74] = {}
-								R[4] = R[118][13] -- K[13] = false
+								R[4] = R[118][13]  
 								R[74].world_weather_enabled = R[4]
 								R[74].world_weather_type = "Snow"
 								R[74].world_weather_density = 100
 								R[74].world_weather_size = 100
-								R[4] = R[118][31] -- K[31] = 100
+								R[4] = R[118][31]  
 								R[74].world_weather_speed = R[4]
-								R[4] = R[118][31] -- K[31] = 100
+								R[4] = R[118][31]  
 								R[74].world_weather_lifetime = R[4]
 								R[74].world_weather_opacity = 85
 								R[74].world_weather_radius = 50
@@ -115519,12 +115732,12 @@ end
 								R[74].world_env_diffuse = 1
 								R[74].world_env_specular = 1
 								R[74].world_cc_enabled = false
-								R[3] = Color3.fromRGB(255, R[118][56], 255) -- K[56] = 255
+								R[3] = Color3.fromRGB(255, R[118][56], 255)  
 								R[74].world_cc_tint = R[3]
 								R[74].world_cc_saturation = 0
 								R[74].world_cc_contrast = 0
 								R[74].world_cc_brightness = 0
-								R[4] = R[118][13] -- K[13] = false
+								R[4] = R[118][13]  
 								R[74].world_atm_enabled = R[4]
 								R[3] = Color3.fromRGB(199, 199, 199)
 								R[74].world_atm_tint = R[3]
@@ -115533,7 +115746,7 @@ end
 								R[74].world_atm_decay = R[3]
 								R[74].world_atm_glare = 0
 								R[74].world_atm_haze = 0
-								R[4] = R[118][1] -- K[1] = 0
+								R[4] = R[118][1]  
 								R[74].world_atm_offset = R[4]
 								R[74].world_atm_density = 0.3
 								R[74].world_bloom_enabled = false
@@ -115558,13 +115771,13 @@ end
 								R[74].world_ltg_fog_color_enabled = false
 								R[74].world_ltg_fog_end = false
 								R[74].world_ltg_fog_end_val = 10000
-								R[4] = R[118][13] -- K[13] = false
+								R[4] = R[118][13]  
 								R[74].world_ltg_fog_start = R[4]
 								R[74].world_ltg_fog_start_val = 0
 								R[74].world_ltg_exposure = false
 								R[74].world_ltg_exposure_val = 0
 								R[74].world_ltg_brightness = false
-								R[4] = R[118][40] -- K[40] = 2
+								R[4] = R[118][40]  
 								R[74].world_ltg_brightness_val = R[4]
 								R[74].world_ltg_clock = false
 								R[74].world_ltg_clock_val = 14
@@ -115658,7 +115871,7 @@ end
 								r6_288.name = "preset"
 								r6_288.flag = "world_preset"
 								CLOSEK(R, 14)
-								R[14] = R[118][31] -- K[31] = 100
+								R[14] = R[118][31]  
 								r6_288.width = R[14]
 								r6_288.items = R[3]
 								r6_288.seperator = false
@@ -115766,7 +115979,7 @@ end
 									if cosmetic_changer.cache then
 										local cache = cosmetic_changer.cache
 										do
-											return cache -- [fix 11-08 C_loadout_cosmetics] C31: cached path was a self-loop (n2: return the cache)
+											return cache  
 										end
 									end
 									local cache_b = {}
@@ -115774,7 +115987,7 @@ end
 									cache_b.wrap = {}
 									cache_b.charm = {}
 									cache_b.finisher = {}
-									local cosmetics = type(r111) == c1418[6][c1418[5]][193] -- K[193] = "table"
+									local cosmetics = type(r111) == c1418[6][c1418[5]][193]  
 									if cosmetics then
 										cosmetics = r111.Cosmetics
 									end
@@ -115911,7 +116124,7 @@ end
 												if r5_12 then
 													r5_12 = type(r6_5) == "table"
 													if r5_12 then
-														r5_12 = type(r6_5.OwnableWeapons) == c1419[6][c1419[5]][193] -- K[193] = "table"
+														r5_12 = type(r6_5.OwnableWeapons) == c1419[6][c1419[5]][193]  
 														if r5_12 then
 															break
 														end
@@ -115932,7 +116145,7 @@ end
 										if not not not r5_12 then
 											if not (type(r6_5.OwnableWeapons) == c1419[6][c1419[5]][193]) then
 												break
-											end -- K[193] = "table"
+											end  
 											ipairs_ref = ipairs
 										end
 										local ownable_weapons = r6_5.OwnableWeapons
@@ -115998,7 +116211,7 @@ end
 										local value_ref = value
 										local r6 = {}
 										r6.enabled = true
-										r6.random = c1420[6][c1420[5]][13] -- K[13] = false
+										r6.random = c1420[6][c1420[5]][13]  
 										r9[value_ref] = r6
 									end
 									do return r9 end
@@ -116006,7 +116219,7 @@ end
 								cosmetic_changer_default = cosmetic_changer_kinds
 								local c1421 = CELL(R, 118)
 								cosmetic_changer_kinds = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C31: the kinds loop ended in junk -> clean n2 body (fill missing kinds with enabled/no-random)
+									 
 									local weapon = ...
 									local entry = cosmetic_changer.data[weapon]
 									if not entry then
@@ -116111,7 +116324,7 @@ end
 										end
 										if type(r1_24) ~= c1423[6][c1423[5]][193] then
 											do return r34 end
-										end -- K[193] = "table"
+										end  
 										if r1_24.Type ~= "Skin" then
 											do return r35 end
 										end
@@ -116166,7 +116379,7 @@ end
 									end
 									if type(r1_10) ~= c1423[6][c1423[5]][193] then
 										do return r34 end
-									end -- K[193] = "table"
+									end  
 									if r1_10.Type ~= "Skin" then
 										do return r35 end
 									end
@@ -116211,7 +116424,7 @@ end
 								end
 								cosmetic_changer_valid_skin = cosmetic_changer_kinds
 								cosmetic_changer_kinds = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C31: enabled path was junk on both branches (n2 pick is truncated too) -> name (+ entry); random re-rolls
+									 
 									local weapon, kind = ...
 									local entry = cosmetic_changer.data[weapon]
 									if entry then
@@ -116270,13 +116483,13 @@ end
 											continue
 										end
 										if r31 ~= "skin" then
-											r8[#r8 + c1426[6][c1426[5]][68]] = value_ref -- K[68] = 1
+											r8[#r8 + c1426[6][c1426[5]][68]] = value_ref  
 											continue
 										end
 										if not cosmetic_changer_valid_skin(r30, value_ref) then
 											continue
 										end
-										r8[#r8 + c1426[6][c1426[5]][68]] = value_ref -- K[68] = 1
+										r8[#r8 + c1426[6][c1426[5]][68]] = value_ref  
 										continue
 									end
 									if #r8 == 0 then
@@ -116312,8 +116525,8 @@ end
 									if (type(flag)) ~= "table" then
 										do return false end
 									end
-									-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED error): item belongs to the local fighter. The error ran inside the
-									-- game's _CreateViewModel hook -> no viewmodel on equip -> stuck in third person
+									 
+									 
 									do return flag.IsLocalPlayer == true end
 								end
 								cosmetic_changer_local_item = cosmetic_changer_kinds
@@ -116341,7 +116554,7 @@ end
 									if name_b then
 										local r16_5 = r10:ToEnum("Charm")
 										local r2_4 = {}
-										-- [fix 11-07] RECONSTRUCTED: charm = {Name = charm} (like skin / wrap), then the wrap step; was an endless loop (froze when a charm was picked)
+										 
 										r2_4.Name = name_b
 										r4[r16_5] = r2_4
 										local wrapName, wrapEntry = cosmetic_changer_pick(r12, "wrap")
@@ -116374,7 +116587,7 @@ end
 								R[6] = setmetatable
 								R[4] = {}
 								R[5] = {}
-								R[5].__mode = R[118][178] -- K[178] = "k"
+								R[5].__mode = R[118][178]  
 								cosmetic_changer_kinds = R[6]
 								cosmetic_changer_kinds = cosmetic_changer_kinds(R[4], R[5])
 								R[7].originals = cosmetic_changer_kinds
@@ -116466,7 +116679,7 @@ end
 											local view_model
 											local r4_13
 											r4_13, view_model = fn_value(create_view_model, r6_5, r7_5)
-											set_identity(c1428[6][c1428[5]][118]) -- K[118] = 8
+											set_identity(c1428[6][c1428[5]][118])  
 											if r4_13 then
 												if type(view_model) ~= c1428[6][c1428[5]][193] then
 													if r3_2 then
@@ -116491,14 +116704,14 @@ end
 														r2:Equip()
 													end
 													set_identity(8)
-												end -- K[193] = "table"
+												end  
 											else
 												if r3_2 then
 													r2:Equip()
 												end
 											end
 										end
-									end -- K[193] = "table"
+									end  
 								end
 								cosmetic_changer_rebuild = cosmetic_changer_kinds
 								local c1429 = CELL(R, 136)
@@ -116566,7 +116779,7 @@ end
 								cosmetic_changer_rebuild_all = cosmetic_changer_kinds
 								local c1430 = CELL(R, 118)
 								cosmetic_changer_kinds = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C31: always threw UNRESOLVED after marking pending -> n2: one rebuild loop drains pending
+									 
 									local weapon = ...
 									if weapon then
 										cosmetic_changer.pending[weapon] = true
@@ -116598,7 +116811,7 @@ end
 									table.move(keyJ, 1, keyJ.n, 1, items)
 									local value = items[2]
 									if not (value) then
-										value = items[c1431[6][c1431[5]][187]] -- K[187] = 3
+										value = items[c1431[6][c1431[5]][187]]  
 										if not (value) then
 											value = items[1]
 										end
@@ -116612,7 +116825,7 @@ end
 										flag = (tostring(value)) == LocalPlayer.Name
 										do return flag end
 									end
-									-- [fix 11-08 C_loadout_cosmetics] C31: FromEnum branches were junk -> n2: convert the enum, then compare with LocalPlayer.Name
+									 
 									if c1432 and c1432.FromEnum then
 										local okEnum, converted = pcall(c1432.FromEnum, c1432, value)
 										if okEnum and converted then
@@ -116646,7 +116859,7 @@ end
 									local kind = type(cosmetics_changer_save_data)
 									local r32
 									if kind ~= "string" then
-										-- [fix 11-07] import of a non-string save -> nothing to import; was an endless loop (froze on config load)
+										 
 										do return end
 									end
 									if cosmetics_changer_save_data == "" then
@@ -116685,7 +116898,7 @@ end
 											if skin.name ~= r32 then
 												skin.name = cosmetic_changer_valid_skin(key_ref, skin.name)
 												if not (skin.name ~= r32) then
-													skin.random = c1435[6][c1435[5]][13] -- K[13] = false
+													skin.random = c1435[6][c1435[5]][13]  
 												end
 											else
 											end
@@ -116708,7 +116921,7 @@ end
 												continue
 											end
 											value_ref[value_b_ref].name = cosmetic_changer_roll(key_ref, value_b_ref)
-											value_ref[value_b_ref].random = c1435[6][c1435[5]][13] -- K[13] = false
+											value_ref[value_b_ref].random = c1435[6][c1435[5]][13]  
 											continue
 										end
 										cosmetic_changer.data[key_ref] = value_ref
@@ -116770,7 +116983,7 @@ end
 							end
 							flags_b.cosmetics_changer_save_data = R[4]
 							R[3] = type(r213.config_flags)
-							R[4] = R[118][193] -- K[193] = "table"
+							R[4] = R[118][193]  
 							if R[3] == R[4] then
 								R[3] = r213.config_flags
 								R[3].cosmetics_changer_save_data = function(...)
@@ -116778,7 +116991,7 @@ end
 								end
 							end
 							R[3] = type(client_item)
-							R[4] = R[118][193] -- K[193] = "table"
+							R[4] = R[118][193]  
 							if R[3] == R[4] then
 								R[3] = type(client_item._CreateViewModel)
 								if R[3] == "function" then
@@ -116854,7 +117067,7 @@ end
 												table.move(r13_2, 1, r13_2.n, 4, r13_2)
 												table.move({ r10, r11, r12 }, 1, 3, 1, r13_2)
 												do return fn_value_26(unpack(r13_2, 1, r13_2.n)) end
-											end -- K[85] = true
+											end  
 											local r2_4 = cosmetic_changer_pick(r11, "skin")
 											if not r2_4 then
 												vW_1 = r13_5
@@ -116877,7 +117090,7 @@ end
 								end
 							end
 							R[3] = type(client_entity)
-							R[4] = R[118][193] -- K[193] = "table"
+							R[4] = R[118][193]  
 							if R[3] == R[4] then
 								R[3] = type(client_entity._PlayFinisher)
 								if R[3] == "function" then
@@ -117057,13 +117270,13 @@ end
 												end
 											end
 										end
-									end -- K[193] = "table"
+									end  
 									do return end
 								end
 								R[76].BuildFakeInventory = R[3]
 								R[3] = function(...)
-									-- [fix unlock_all] RECONSTRUCTED (every path ended in a junk path): random unlocked cosmetic of a kind for a weapon
-									-- (n2 RollRandom): picks among fakeInventory names whose Cosmetics entry has Type == kind and ItemName nil or == weapon
+									 
+									 
 									local self, weapon, kind = ...
 									local cosmetics = r111 and r111.Cosmetics
 									local items = {}
@@ -117131,7 +117344,7 @@ end
 								R[76].CloneCosmetic = R[3]
 								local c335 = R[16]
 								R[3] = function(...)
-									-- [fix unlock_all] RECONSTRUCTED (every path ended in a junk path): emote data for PlayEmote / EquippedEmotes (n2 BuildEmoteData)
+									 
 									local self, name = ...
 									if not self.validEmotes[name] then
 										return nil
@@ -117193,7 +117406,7 @@ end
 												do return end
 											end
 											if not (6642 < (fn_value_b(3110))) then
-												-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+												 
 												do return end
 											end
 											if (type(data.EquippedEmotes)) ~= "table" then
@@ -117203,7 +117416,7 @@ end
 											do return end
 										end)
 									else
-									end -- K[193] = "table"
+									end  
 									if type(equipped_emotes) ~= "table" then
 										do return false end
 									end
@@ -117218,7 +117431,7 @@ end
 									end
 									if c337[6][c337[5]][118] < r1_33 then
 										do return false end
-									end -- K[118] = 8
+									end  
 									local str = tostring(r1_33)
 									equipped_emotes[r1_33] = r24
 									if r32 then
@@ -117285,7 +117498,7 @@ end
 									if next(arg.equippedEmotes) then
 										task.spawn(function(...)
 											local R_2 = {}
-											local r3_6 = c349[6][c349[5]][1] -- K[1] = 0
+											local r3_6 = c349[6][c349[5]][1]  
 											while true do
 												if r244.CurrentData then
 													break
@@ -117300,7 +117513,7 @@ end
 											if not r244.CurrentData then
 												do return end
 											end
-											task.wait(c349[6][c349[5]][172]) -- K[172] = 0.5
+											task.wait(c349[6][c349[5]][172])  
 											local fn_value = pairs
 											local equipped_emotes = arg.equippedEmotes
 											local r5
@@ -117359,7 +117572,7 @@ end
 													c358[6][c358[5]] = true
 												end
 											end
-										end -- K[193] = "table"
+										end  
 									end)
 									CLOSEK(R_1, 2)
 									do return R_1[2] end
@@ -117385,7 +117598,7 @@ end
 											if not ((type(localFighter.CancelEmote)) ~= "function") then
 												if localFighter:IsEmoting() then
 													localFighter:CancelEmote()
-													c361[6][c361[5]] = c360[6][c360[5]][85] -- K[85] = true
+													c361[6][c361[5]] = c360[6][c360[5]][85]  
 												end
 											end
 										end
@@ -117411,8 +117624,8 @@ end
 								R[76].EmoteAllowsMovement = R[3]
 								local fighter_controller_b_ref_d = fighter_controller_b
 								R[3] = function(...)
-									-- [fix unlock_all] RECONSTRUCTED (was UNRESOLVED): name of the local fighter's equipped item (n2 GetEquippedWeapon);
-									-- called from the _PlayFinisher hook, so it must never throw
+									 
+									 
 									local fighter = fighter_controller_b_ref_d.LocalFighter
 									if not fighter then
 										fighter = fighter_controller_b_ref_d:GetFighter(LocalPlayer)
@@ -117433,8 +117646,8 @@ end
 									if not currentData then
 										do return end
 									end
-									-- [fix unlock_all] RECONSTRUCTED (was UNRESOLVED, console pre_close:21216): re-replicate both inventories so the game
-									-- re-reads them through the Get hook (n2 RebuildInventory)
+									 
+									 
 									pcall(function()
 										currentData:Replicate("CosmeticInventory")
 									end)
@@ -117474,12 +117687,12 @@ end
 																skin.Seed = value_ref.Skin.Seed
 																r7_5.Skin = skin
 															end
-														end -- K[193] = "table"
+														end  
 														if type(value_ref.Wrap) == "table" then
 															if value_ref.Wrap.Name then
 																local wrap = {}
 																wrap.Name = value_ref.Wrap.Name
-																wrap.Inverted = value_ref.Wrap.Inverted == c365[6][c365[5]][85] -- K[85] = true
+																wrap.Inverted = value_ref.Wrap.Inverted == c365[6][c365[5]][85]  
 																r7_5.Wrap = wrap
 															end
 														end
@@ -117489,7 +117702,7 @@ end
 																charm.Name = value_ref.Charm.Name
 																r7_5.Charm = charm
 															end
-														end -- K[193] = "table"
+														end  
 														if type(value_ref.Finisher) == "table" then
 															if value_ref.Finisher.Name then
 																local finisher = {}
@@ -117575,7 +117788,7 @@ end
 															end
 														else
 															local r3_9 = isfolder("Sleepy.gg")
-															-- [fix unlock_all] was a junk path: n2 SaveConfig = if isfolder("Sleepy.gg") then check the config folder else makefolder("Sleepy.gg")
+															 
 															if r3_9 then
 																break
 															end
@@ -117676,7 +117889,7 @@ end
 																							r7_4.Finisher = finisher
 																							arg.finisherCache[key_ref] = value_ref.Finisher.Name
 																						end
-																					end -- K[193] = "table"
+																					end  
 																					if not next(r7_4) then
 																						arg.equippedCosmetics[key_ref] = r17
 																					end
@@ -117718,13 +117931,13 @@ end
 																			end
 																		end
 																	end
-																end -- K[193] = "table"
+																end  
 															else
 															end
 														end
 														do return end
 													end)
-													arg.configLoaded = c367[6][c367[5]][85] -- K[85] = true
+													arg.configLoaded = c367[6][c367[5]][85]  
 													arg:RestoreEmotes()
 												else
 													arg.configLoaded = true
@@ -117742,7 +117955,7 @@ end
 										if arg3 ~= "Weapon" then
 											arg.fakeInventory[arg2] = true
 											if not (arg3 ~= "Emote") then
-												arg.validEmotes[arg2] = c369[6][c369[5]][85] -- K[85] = true
+												arg.validEmotes[arg2] = c369[6][c369[5]][85]  
 											end
 										else
 											arg.fakeWeapons[arg2] = true
@@ -117752,7 +117965,7 @@ end
 										if arg3 ~= "Weapon" then
 											arg.fakeInventory[arg2] = true
 											if not (arg3 ~= "Emote") then
-												arg.validEmotes[arg2] = c369[6][c369[5]][85] -- K[85] = true
+												arg.validEmotes[arg2] = c369[6][c369[5]][85]  
 											end
 										else
 											arg.fakeWeapons[arg2] = true
@@ -117816,8 +118029,8 @@ end
 														if c373.active then
 															if r22 == "CosmeticInventory" then
 																do
-																	-- [fix unlock_all] RECONSTRUCTED (was a junk path): CosmeticInventory = the real inventory + every cosmetic in fakeInventory
-																	-- (n2 Get hook: copy the real table, then fakeInventory[name] -> true)
+																	 
+																	 
 																	local real = c373.originals.Get(r21, r22, unpack(r23, 1, r23.n))
 																	local out = {}
 																	if type(real) == "table" then
@@ -118662,7 +118875,7 @@ end
 													if not (r5_2) then
 														r5_2 = r2_34[3]
 														if not (r5_2) then
-															r5_2 = r2_34[c379[6][c379[5]][68]] -- K[68] = 1
+															r5_2 = r2_34[c379[6][c379[5]][68]]  
 														end
 													end
 													local str = "Unknown"
@@ -118763,7 +118976,7 @@ end
 											end
 										end
 									end
-									-- [fix 11-07] RECONSTRUCTED: restore the rest of the methods WrapControllerMethods replaced (same 6 controllers); was an endless loop (froze on unlock-all off)
+									 
 									if emote_controller_ref_b and arg.originals.UseEmoteByName and emote_controller_ref_b.UseEmoteByName ~= arg.originals.UseEmoteByName then
 										emote_controller_ref_b.UseEmoteByName = arg.originals.UseEmoteByName
 									end
@@ -118784,8 +118997,8 @@ end
 									if client_entity_ref_b and arg.originals._PlayFinisher and client_entity_ref_b._PlayFinisher ~= arg.originals._PlayFinisher then
 										client_entity_ref_b._PlayFinisher = arg.originals._PlayFinisher
 									end
-									-- [fix unlock_all] n2 ends with these two clears; without them WrapControllerMethods sees originals.* set and skips
-									-- every hook the next time unlock all is turned on
+									 
+									 
 									table.clear(arg.originals)
 									table.clear(arg.proxies)
 								end
@@ -118886,7 +119099,7 @@ end
 																																		end)
 																																	end
 																																else
-																																	r6_11.Charm = c401[6][c401[5]][13] -- K[13] = false
+																																	r6_11.Charm = c401[6][c401[5]][13]  
 																																	c416:RebuildInventory()
 																																	task.spawn(function(...)
 																																		c416:SaveConfig()
@@ -118956,7 +119169,7 @@ end
 																	break
 																end
 															end
-															local inverted = kind == c401[6][c401[5]][85] -- K[85] = true
+															local inverted = kind == c401[6][c401[5]][85]  
 															if type(fn_value) == "table" then
 																if fn_value.Name == selected_cosmetic then
 																	if customizing_type ~= "Wrap" then
@@ -119167,7 +119380,7 @@ end
 											if not (6487 < r115) then
 												do return end
 											end
-											-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+											 
 											do return end
 										end
 										r10 = 415732226
@@ -119231,7 +119444,7 @@ end
 								R[3] = function(...)
 									local arg = ...
 									if arg.active then
-										arg.active = c420[6][c420[5]][13] -- K[13] = false
+										arg.active = c420[6][c420[5]][13]  
 										arg.unlockAllMode = false
 										local equipment_con
 										if arg.equipmentCon then
@@ -119253,9 +119466,9 @@ end
 								R[76].LockAll = R[3]
 								local c421 = R[76]
 								cosmetic_unlock_mirror = function(...)
-									-- [fix unlock_all] RECONSTRUCTED (was a junk path, console pre_close:24175): copy the cosmetics-changer picks
-									-- (cosmetic_changer.data[weapon][kind] = {enabled, random, name, inverted}) into the unlocker's equippedCosmetics.
-									-- (weapon, kind, clear) are all optional; clear removes slots the changer no longer names (n2 cosmetic_unlock_mirror)
+									 
+									 
+									 
 									local weapon, kind, clear = ...
 									local changer = cosmetic_changer
 									local data = type(changer) == "table" and changer.data
@@ -119270,7 +119483,7 @@ end
 												return res
 											end
 										end
-										-- fallback (changer cache broken): the skin must exist and belong to this weapon
+										 
 										local c = r111 and r111.Cosmetics and r111.Cosmetics[name]
 										if type(c) == "table" and c.Type == "Skin" and c.ItemName == w then
 											return name
@@ -119338,7 +119551,7 @@ end
 									if not c423.configLoaded then
 										do return end
 									end
-									-- [fix unlock_all] was UNRESOLVED: n2 cosmetic_unlock_sync saves the unlocker config here
+									 
 									task.spawn(function(...)
 										c423:SaveConfig()
 									end)
@@ -119391,8 +119604,8 @@ end
 										table.move({ r16, r17 }, 1, 2, 1, vj_1)
 										fn_value_29(unpack(vj_1, 1, vj_1.n))
 										if not r7 then
-											-- [fix ragebot] was a junk error: a non-default config just returns (n2 34665-34690); the error aborted every config
-											-- load before the ragebot/voidspam option migration (load_config wrapper at pc 32340) could run
+											 
+											 
 											do return end
 										end
 										pcall(cosmetic_panic)
@@ -119404,20 +119617,20 @@ end
 							R[76].init(R[4])
 							R[3] = getgenv()
 							R[3].CosmeticUnlocker = R[76]
-							task.wait(R[118][36]) -- K[36] = 0.10000000000000001
+							task.wait(R[118][36])  
 							R[3] = getgenv().CosmeticUnlocker
 							if R[3] == math_floor_precision_b then
 								error("junk path: self-loop at block 8726 (Luraph trap or unlifted path)")
 							end
 							do
-								set_identity(R[118][118]) -- K[118] = 8
+								set_identity(R[118][118])  
 								R[4] = r169
 								R[3] = r169.toggle
 								local r5_398 = {}
 								r5_398.type = "toggle"
 								r5_398.name = "unlock all"
 								r5_398.flag = "unlock_all_enabled"
-								r5_398.default = R[118][13] -- K[13] = false
+								r5_398.default = R[118][13]  
 								local u_c = R[76]
 								r5_398.callback = function(...)
 									local u, unlockAllCosmetics
@@ -119612,9 +119825,9 @@ end
 								r208_57 = {}
 								r208_57.name = "fake position y"
 								r208_57.flag = "FakePositionY"
-								r208_57.min = R[118][1] -- K[1] = 0
+								r208_57.min = R[118][1]  
 								r208_57.max = 30
-								r208_57.decimal = R[118][36] -- K[36] = 0.10000000000000001
+								r208_57.decimal = R[118][36]  
 								r208_57.default = 7
 								r208_57.suffix = " studs"
 								R[4].FakePosY = R[3](R[207], r208_57)
@@ -119661,7 +119874,7 @@ end
 							do
 								R[4] = R[13]
 								R[13].WaitUntilLoaded(R[4])
-								set_identity(R[118][118]) -- K[118] = 8
+								set_identity(R[118][118])  
 								items_p = {}
 								items_n = {}
 								items_m = {}
@@ -119673,10 +119886,10 @@ end
 								local item_library_ref_f = item_library
 								local c1161 = CELL(R, 118)
 								rebuildWeaponLists = function(...)
-									-- fix loadout_autopick: clean body. The lifted state machine ran into error("junk path: self-loop ...")
-									-- when the LAST item of pairs(ItemLibrary.Items) was a primary or a melee (blocks 171) and for any item
-									-- whose Class is not in ItemLibrary.Classes (blocks 193/206); it is called bare from the root while the
-									-- loadout section is built, so that error would end the whole menu build. Same lists, same filters.
+									 
+									 
+									 
+									 
 									local lists = { items_p_ref, items_n_ref, items_m_ref, items_k_ref }
 									for _, list in ipairs(lists) do
 										table.clear(list)
@@ -119717,7 +119930,7 @@ end
 								local r5_389 = {}
 								r5_389.name = "primary"
 								r5_389.flag = "primary_auto_load"
-								r5_389.width = R[118][31] -- K[31] = 100
+								r5_389.width = R[118][31]  
 								r5_389.items = items_p
 								r5_389.seperator = false
 								r5_389.multi = false
@@ -119731,7 +119944,7 @@ end
 								r5_389.width = 100
 								r5_389.items = items_n
 								r5_389.seperator = false
-								r5_389.multi = R[118][13] -- K[13] = false
+								r5_389.multi = R[118][13]  
 								r5_389.default = ""
 								R[3](R[4], r5_389)
 								R[4] = r175_3
@@ -119764,7 +119977,7 @@ end
 								table.move({ "primary_auto_load", r5_389, "Melee_auto_load", "Utility_auto_load" }, 1, 4, 1, R[3])
 								AUTOLOAD_FLAGS = R[3]
 								r81_4 = {}
-								r81_4.enabled = R[118][13] -- K[13] = false
+								r81_4.enabled = R[118][13]  
 								r81_4.fighter = math_floor_precision_b
 								r81_4.duel = math_floor_precision_b
 								r81_4.pending = math_floor_precision_b
@@ -119806,8 +120019,8 @@ end
 								local c299 = CELL(R, 118)
 								local c300 = R[147]
 								autoload_window = function(...)
-									-- fix loadout_autopick: clean body. The lifted one died on error("UNRESOLVED: bit32 on None") on the
-									-- normal (non-staggered) path. Logic = n2 lift (P5804): the remote to fire now + "ahead of time" flag.
+									 
+									 
 									local fighter = c298.fighter
 									if not fighter then
 										return nil
@@ -119929,8 +120142,8 @@ end
 								local c303 = r81_4
 								local c304 = CELL(R, 118)
 								autoload_fire = function(...)
-									-- fix loadout_autopick: the lifted body lost the whole "window open" branch (choice + FireServer + retry).
-									-- Restored from the n2 lift (P4738).
+									 
+									 
 									c303.pending = nil
 									if not c303.enabled then
 										return
@@ -119966,15 +120179,15 @@ end
 											end
 										else
 											autoload_cancel()
-											c305.tries = c306[6][c306[5]][1] -- K[1] = 0
+											c305.tries = c306[6][c306[5]][1]  
 										end
 									end
 								end
 								local c307 = r81_4
 								autoload_bind_fighter = function(...)
-									-- fix loadout_autopick: the lifted body ended in error("junk path: junk: register 89 (nregs 15)") right
-									-- after autoload_cancel() (console 11-08, pre_close:19087, every time "auto pick" was switched on).
-									-- Restored from the n2 lift (P1397): remember the local fighter, re-check on its pick/alive/item signals.
+									 
+									 
+									 
 									local fighter = ...
 									if fighter == c307.fighter then
 										return
@@ -120007,8 +120220,8 @@ end
 								end
 								local c308 = r81_4
 								autoload_bind_duel = function(...)
-									-- fix loadout_autopick: the lifted body ended in error("junk path: junk: register 113 (nregs 39)") for
-									-- every real duel (LocalPlayerJoinedDuel / GetDuel at start). Restored from the n2 lift (P7217).
+									 
+									 
 									local duel = ...
 									autoload_unlink("duel")
 									c308.duel = duel
@@ -120098,7 +120311,7 @@ end
 								r5_389.type = "toggle"
 								r5_389.name = "auto pick"
 								r5_389.flag = "autoload_enabled_auto_slot"
-								r5_389.default = R[118][13] -- K[13] = false
+								r5_389.default = R[118][13]  
 								local c312 = r81_4
 								r5_389.callback = function(...)
 									local enabled = ...
@@ -120190,10 +120403,10 @@ end
 										r2_12, r3_8 = fn_value(is_party_leader, party_b)
 										if not r2_12 then
 											do
-												return true -- [fix G26] IsPartyLeader pcall failed -> allow queueing (was junk)
+												return true  
 											end
 										end
-										local r4_8 = r3_8 == c195[6][c195[5]][85] -- K[85] = true
+										local r4_8 = r3_8 == c195[6][c195[5]][85]  
 										do return r4_8 end
 									end
 									local fn_value_b = pcall
@@ -120215,7 +120428,7 @@ end
 											if not (party_c) then
 												party_c = false
 											end
-										end -- K[193] = "table"
+										end  
 									else
 										party_c = false
 									end
@@ -120234,10 +120447,10 @@ end
 									r2_2, r3_2 = fn_value_c(is_party_leader_b, party_d)
 									if not r2_2 then
 										do
-											return true -- [fix 11-07] (was a junk error) party-leader check failed -> allow queueing
+											return true  
 										end
 									end
-									local r4 = r3_2 == c195[6][c195[5]][85] -- K[85] = true
+									local r4 = r3_2 == c195[6][c195[5]][85]  
 									do return r4 end
 								end
 								v_v = 857956205
@@ -120308,7 +120521,7 @@ end
 								local c200 = CELL(R, 118)
 								r5_382.callback = function(...)
 									flags_b_ref_120.auto_queue_enabled = (...)
-									matchmaking_fix.tries = c200[6][c200[5]][1] -- K[1] = 0
+									matchmaking_fix.tries = c200[6][c200[5]][1]  
 									auto_queue_requeue()
 								end
 								R[3](R[4], r5_382)
@@ -120324,7 +120537,7 @@ end
 								r5_382.default = "1v1"
 								local c201 = CELL(R, 118)
 								r5_382.callback = function(...)
-									matchmaking_fix.tries = c201[6][c201[5]][1] -- K[1] = 0
+									matchmaking_fix.tries = c201[6][c201[5]][1]  
 									auto_queue_requeue()
 								end
 								R[3](R[4], r5_382)
@@ -120383,7 +120596,7 @@ end
 										local fireServer = vote.FireServer
 										local autoVoteMap = flags_b_ref_121.auto_vote_map
 										if not (autoVoteMap) then
-											autoVoteMap = items_r_ref[c77[6][c77[5]][68]] -- K[68] = 1
+											autoVoteMap = items_r_ref[c77[6][c77[5]][68]]  
 										end
 										fireServer(vote, autoVoteMap)
 									end)
@@ -120413,7 +120626,7 @@ end
 									local player_gui = LocalPlayer.PlayerGui
 									if player_gui:FindFirstChild("VoteBanFrame", c81[6][c81[5]][85]) then
 										castVote()
-									end -- K[85] = true
+									end  
 								end
 								R[4] = r42_9
 								R[3] = r42_9.toggle
@@ -120421,7 +120634,7 @@ end
 								r5_378.type = "toggle"
 								r5_378.name = "auto vote"
 								r5_378.flag = "auto_vote_enabled"
-								r5_378.default = R[118][13] -- K[13] = false
+								r5_378.default = R[118][13]  
 								local flags_b_ref_123 = flags_b
 								r5_378.callback = function(...)
 									local auto_vote_enabled = ...
@@ -120451,7 +120664,7 @@ end
 								r5_378 = {}
 								r5_378.name = "vote now"
 								r5_378.callback = castVote
-								r5_378.seperator = R[118][85] -- K[85] = true
+								r5_378.seperator = R[118][85]  
 								R[3](R[4], r5_378)
 								connection_c = math_floor_precision_b
 								r86_4 = math_floor_precision_b
@@ -120496,7 +120709,7 @@ end
 														continue
 													end
 												end
-												-- [fix p3 G24] n2 27330/27326: no Classes table or item Class not in it -> skip this item, next one (was a self-loop cut: main died)
+												 
 											end
 										end
 									end
@@ -120562,7 +120775,7 @@ end
 									if not r5 then
 										do return r15 end
 									end
-									-- [fix 11-08 B_gunmods_esp] vote_board tail (n2 linked 22210-22227): VoteOptions must be a table and we must be a dueler
+									 
 									local duel = client_duel
 									local okO, options = pcall(duel.Get, duel, "VoteOptions")
 									if not okO or type(options) ~= "table" then
@@ -120605,7 +120818,7 @@ end
 										while true do
 											if not (type(r2) == c270[6][c270[5]][193]) then
 												break
-											end -- K[193] = "table"
+											end  
 											local name = r2.Name
 											if not name then
 												break
@@ -120650,11 +120863,11 @@ end
 										do return end
 									end
 									if r10_13 ~= "Weapons" then
-										-- [fix 11-07] not the weapon-ban phase -> nothing to do (same as castMapBan "Maps"); was an endless loop
+										 
 										do return end
 									end
 									local fn_value_b = select
-									local r6_3 = c272[6][c272[5]][40] -- K[40] = 2
+									local r6_3 = c272[6][c272[5]][40]  
 									local fn_value_c = pcall
 									local get = r9_5.Get
 									local r7_14 = table.pack(fn_value_c(get, r9_5, "MaxWeaponBansPerTeam"))
@@ -120694,8 +120907,8 @@ end
 											if r5 <= 0 then
 												break
 											end
-											local r9 = r8[r7_7][c272[6][c272[5]][68]] -- K[68] = 1
-											local r7_5 = r8[r7_7][c272[6][c272[5]][40]] -- K[40] = 2
+											local r9 = r8[r7_7][c272[6][c272[5]][68]]  
+											local r7_5 = r8[r7_7][c272[6][c272[5]][40]]  
 											if type(r9) ~= "string" then
 												vG_1 = vG_1 + vq_1
 												vW_1 = vG_1 <= vs_1
@@ -120771,7 +120984,7 @@ end
 									table.move(vj_1, 1, vj_1.n, 2, vj_1)
 									table.move({ r3 }, 1, 1, 1, vj_1)
 									local r2 = fn_value_b(unpack(vj_1, 1, vj_1.n))
-									-- [fix 11-08 B_gunmods_esp] castMapBan body (n2 linked 22390-22479): R_1[2] = MaxMapBansPerTeam, R_1[14] = VoteOptions
+									 
 									if r2 and tonumber(r2) and tonumber(r2) <= 0 then
 										do return end
 									end
@@ -120837,7 +121050,7 @@ end
 									if not clientDuel then
 										do return false end
 									end
-									-- [fix 11-08 B_gunmods_esp] armAutoBan tail (n2 linked 22526-22556): watch VoteOptionsType (c279 = connection, c278 = last phase)
+									 
 									local okS, signal = pcall(clientDuel.GetDataChangedSignal, clientDuel, "VoteOptionsType")
 									if not okS or not signal then
 										do return false end
@@ -120860,7 +121073,7 @@ end
 										do return false end
 									end
 									connection_c = connection
-									-- this ClientDuel lives for one match only: when a new duel shows up, re-arm on it (stopAutoBan / startAutoBan end this watcher)
+									 
 									task.spawn(function()
 										while connection_c == connection do
 											task.wait(1)
@@ -120943,8 +121156,8 @@ end
 								r208_44.flag = "auto_ban_map_delay"
 								r208_44.min = 0
 								r208_44.max = 5
-								r208_44.decimal = R[118][36] -- K[36] = 0.10000000000000001
-								r208_44.default = R[118][68] -- K[68] = 1
+								r208_44.decimal = R[118][36]  
+								r208_44.default = R[118][68]  
 								r208_44.suffix = "s"
 								r208_44.seperator = true
 								R[4].auto_ban_map_delay = R[3](R[207], r208_44)
@@ -120968,10 +121181,10 @@ end
 								r208_44 = {}
 								r208_44.name = "first ban"
 								r208_44.flag = "auto_ban_first_delay"
-								r208_44.min = R[118][1] -- K[1] = 0
+								r208_44.min = R[118][1]  
 								r208_44.max = 5
-								r208_44.decimal = R[118][36] -- K[36] = 0.10000000000000001
-								r208_44.default = R[118][68] -- K[68] = 1
+								r208_44.decimal = R[118][36]  
+								r208_44.default = R[118][68]  
 								r208_44.suffix = "s"
 								R[4].auto_ban_first_delay = R[3](R[207], r208_44)
 								R[4] = ui_refs
@@ -120984,7 +121197,7 @@ end
 								r208_44.min = 0
 								r208_44.max = 5
 								r208_44.decimal = 0.1
-								r208_44.default = R[118][40] -- K[40] = 2
+								r208_44.default = R[118][40]  
 								r208_44.suffix = "s"
 								R[4].auto_ban_second_delay = R[3](R[207], r208_44)
 								R[4] = ui_refs
@@ -120994,10 +121207,10 @@ end
 								r208_44 = {}
 								r208_44.name = "first ban"
 								r208_44.flag = "auto_ban_first"
-								r208_44.width = R[118][31] -- K[31] = 100
+								r208_44.width = R[118][31]  
 								r208_44.items = items_s
-								r208_44.seperator = R[118][13] -- K[13] = false
-								r208_44.multi = R[118][13] -- K[13] = false
+								r208_44.seperator = R[118][13]  
+								r208_44.multi = R[118][13]  
 								r208_44.default = ban_default(1)
 								R[4].auto_ban_first = R[3](R[207], r208_44)
 								R[4] = ui_refs
@@ -121007,7 +121220,7 @@ end
 								r208_44 = {}
 								r208_44.name = "second ban"
 								r208_44.flag = "auto_ban_second"
-								r208_44.width = R[118][31] -- K[31] = 100
+								r208_44.width = R[118][31]  
 								r208_44.items = items_s
 								r208_44.seperator = false
 								r208_44.multi = false
@@ -121084,7 +121297,7 @@ end
 										end
 										do return end
 									end
-									-- [fix 11-08 C_loadout_cosmetics] C06: was `value, value2 = fn()` on nil + UNRESOLVED (console pre_close:24346). n2: fire the picked device
+									 
 									local kind = arg2 or flags_b_ref_127.spoof_device_type
 									remote_b:FireServer(c429[kind] or "MouseKeyboard")
 									do return end
@@ -121100,7 +121313,7 @@ end
 								table.move({ "PC", "Phone", "Controller", "VR" }, 1, 4, 1, items_t)
 								R[13].items = items_t
 								R[13].seperator = false
-								R[25] = R[118][13] -- K[13] = false
+								R[25] = R[118][13]  
 								R[13].multi = R[25]
 								R[13].default = "Controller"
 								local flags_b_ref_128 = flags_b
@@ -121119,7 +121332,7 @@ end
 								R[13].type = "toggle"
 								R[13].name = "device spoofer"
 								R[13].flag = "device_spoofer_enabled"
-								R[25] = R[118][13] -- K[13] = false
+								R[25] = R[118][13]  
 								R[13].default = R[25]
 								R[25] = apply_device_spoof
 								R[13].callback = R[25]
@@ -121146,7 +121359,7 @@ end
 								CLOSEK(R, 53)
 								R[53] = {}
 								CLOSEK(R, 54)
-								R[54] = R[118][13] -- K[13] = false
+								R[54] = R[118][13]  
 								CLOSEK(R, 13)
 								R[13] = math_floor_precision_b
 								CLOSEK(R, 14)
@@ -121215,7 +121428,7 @@ end
 														value8 = value4
 														continue
 													end
-													c435[6][c435[5]] = c440[6][c440[5]][13] -- K[13] = false
+													c435[6][c435[5]] = c440[6][c440[5]][13]  
 													if not apply_profile_level then
 														do return end
 													end
@@ -121236,7 +121449,7 @@ end
 													value8 = value4
 													continue
 												end
-												c435[6][c435[5]] = c440[6][c440[5]][13] -- K[13] = false
+												c435[6][c435[5]] = c440[6][c440[5]][13]  
 												if not apply_profile_level then
 													do return end
 												end
@@ -121258,7 +121471,7 @@ end
 													value8 = value4
 													continue
 												end
-												c435[6][c435[5]] = c440[6][c440[5]][13] -- K[13] = false
+												c435[6][c435[5]] = c440[6][c440[5]][13]  
 												if not apply_profile_level then
 													do return end
 												end
@@ -121279,7 +121492,7 @@ end
 												value8 = value4
 												continue
 											end
-											c435[6][c435[5]] = c440[6][c440[5]][13] -- K[13] = false
+											c435[6][c435[5]] = c440[6][c440[5]][13]  
 											if not apply_profile_level then
 												do return end
 											end
@@ -121289,7 +121502,7 @@ end
 										end
 										continue
 									end
-									c435[6][c435[5]] = c440[6][c440[5]][13] -- K[13] = false
+									c435[6][c435[5]] = c440[6][c440[5]][13]  
 									if not apply_profile_level then
 										do return end
 									end
@@ -121339,7 +121552,7 @@ end
 								end
 								local flags_b_ref_132 = flags_b
 								spoofed_username = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C07: body was `local value; return value` (never spoofed). n2 logic.
+									 
 									local v = flags_b_ref_132.profile_username_value or ""
 									if flags_b_ref_132.profile_username_enabled and type(v) == "string" and v ~= "" then
 										return v
@@ -121348,7 +121561,7 @@ end
 								end
 								local flags_b_ref_133 = flags_b
 								spoofed_displayname = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C08: enabled branch was UNRESOLVED (error on every name lookup). n2 logic.
+									 
 									local v = flags_b_ref_133.profile_displayname_value or ""
 									if flags_b_ref_133.profile_displayname_enabled and type(v) == "string" and v ~= "" then
 										return v
@@ -121357,7 +121570,7 @@ end
 								end
 								local flags_b_ref_134 = flags_b
 								spoofed_others = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C09: never checked profile_others_enabled, always nil. n2 logic (max 35 chars).
+									 
 									local v = flags_b_ref_134.profile_others_value or ""
 									if flags_b_ref_134.profile_others_enabled and type(v) == "string" and v ~= "" then
 										return v:sub(1, 35)
@@ -121606,7 +121819,7 @@ end
 											esp_fire("name")
 										else
 										end
-									end -- K[193] = "table"
+									end  
 									set_identity(8)
 								end
 								local c651 = CELL(R, 54)
@@ -121703,7 +121916,7 @@ end
 								r6_274.type = "toggle"
 								r6_274.name = "spoof others"
 								r6_274.flag = "profile_others_enabled"
-								r6_274.default = R[118][13] -- K[13] = false
+								r6_274.default = R[118][13]  
 								local flags_b_ref_140 = flags_b
 								r6_274.callback = function(...)
 									flags_b_ref_140.profile_others_enabled = (...)
@@ -121761,7 +121974,7 @@ end
 								r6_274.type = "toggle"
 								r6_274.name = "spoof win streak"
 								r6_274.flag = "profile_streak_enabled"
-								r6_274.default = R[118][13] -- K[13] = false
+								r6_274.default = R[118][13]  
 								local flags_b_ref_144 = flags_b
 								local fn_value_33 = r55_4
 								r6_274.callback = function(...)
@@ -121837,8 +122050,8 @@ end
 								R[5] = {}
 								R[5].Accessory = true
 								R[5].Shirt = true
-								R[5].Pants = R[118][85] -- K[85] = true
-								R[5].ShirtGraphic = R[118][85] -- K[85] = true
+								R[5].Pants = R[118][85]  
+								R[5].ShirtGraphic = R[118][85]  
 								modules_b.kinds = R[5]
 								R[5] = {}
 								R[5].Decal = true
@@ -121923,7 +122136,7 @@ end
 								end
 								local modules_b_ref_b = modules_b
 								modules_b.description = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C10: both branches after the pcall were junk -> n2: cache the HumanoidDescription
+									 
 									local userId = ...
 									if not modules_b_ref_b.descriptions[userId] then
 										local ok, desc = pcall(Players.GetHumanoidDescriptionFromUserIdAsync, Players, userId)
@@ -121959,13 +122172,13 @@ end
 									fn_value(VM, added, value, value)
 									local value5, value4, instance
 									value4, value5, instance = fn_value()
-									-- [fix 11-07] destroy EVERY added instance (loop was cut after the first one -> endless loop)
+									 
 									while value4 do
 										instance:Destroy()
 										value4, value5, instance = fn_value()
 									end
-									-- [fix 11-08 C_loadout_cosmetics p3] C12b: the lift cut restore here (P3010 ended in a self-loop). n2 restore: put the stashed
-									-- clothes/accessories and face decals back, then the original body colours and head mesh/texture/transparency.
+									 
+									 
 									local alive = parent.Parent ~= nil
 									for _, instance_b in value2.stashed or {} do
 										if alive then
@@ -122068,7 +122281,7 @@ end
 										local value_ref = value
 										local fn_value_b = pcall
 										fn_value_b(function(...)
-											value_ref.Archivable = c1463[6][c1463[5]][85] -- K[85] = true
+											value_ref.Archivable = c1463[6][c1463[5]][85]  
 										end)
 									end
 									local r3 = {}
@@ -122079,7 +122292,7 @@ end
 								end
 								local modules_b_ref_f = modules_b
 								modules_b.paint = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C11: UNRESOLVED after saving the original colour -> n2: paint and keep it painted
+									 
 									local state, part = ...
 									local color = state.palette[part.Name]
 									if not color then
@@ -122209,7 +122422,7 @@ end
 														local key_e_ref = key_e
 														local instance_g = value_e
 														if modules_b_ref_h.faces[instance_g.ClassName] then
-															r10.added[#r10.added + c1471[6][c1471[5]][68]] = instance_g -- K[68] = 1
+															r10.added[#r10.added + c1471[6][c1471[5]][68]] = instance_g  
 															instance_g.Parent = head
 														end
 													end
@@ -122360,7 +122573,7 @@ end
 																	loop_exit_1 = 1
 																	break
 																end
-																-- [fix 11-08 C_loadout_cosmetics] C12: was junk -> n2: drop the built model if the apply went stale, else dress with it
+																 
 																if modules_b_ref_j.tokens[instance] ~= list or not instance.Parent then
 																	pcall(clone.Destroy, clone)
 																	loop_exit_1 = 1
@@ -122541,7 +122754,7 @@ end
 											if not ((type(signal.Connect)) ~= "function") then
 												signal:Connect(onResult)
 											end
-										end -- K[193] = "table"
+										end  
 										onResult()
 									end
 								end
@@ -122722,12 +122935,12 @@ end
 								R[7] = setmetatable
 								R[5] = {}
 								player_added = {}
-								player_added.__mode = R[118][178] -- K[178] = "k"
+								player_added.__mode = R[118][178]  
 								modules_b.shots = R[7](R[5], player_added)
 								R[7] = setmetatable
 								R[5] = {}
 								player_added = {}
-								player_added.__mode = R[118][178] -- K[178] = "k"
+								player_added.__mode = R[118][178]  
 								modules_b.written = R[7](R[5], player_added)
 								local c619 = CELL(R, 118)
 								modules_b.shot_parse = function(...)
@@ -122743,7 +122956,7 @@ end
 										if not r2_5:find("AvatarHeadShot", 1, true) then
 											do return r17 end
 										end
-									end -- K[68] = 1
+									end  
 									local find = r2_5.find
 									local r10_2 = "userId=%d+"
 									local r9_2
@@ -122754,7 +122967,7 @@ end
 									if not r5_4 then
 										local test_1
 										do
-											-- [fix 11-08 C_loadout_cosmetics] C13: `[?&]id=%d+` fallback was UNRESOLVED (hit for every rbxthumb AvatarHeadShot &id= image, toggle off too)
+											 
 											local s, e = r2_5:find("[?&]id=%d+")
 											test_1 = s
 										end
@@ -122773,7 +122986,7 @@ end
 								local modules_b_ref_s = modules_b
 								local c621 = CELL(R, 118)
 								modules_b.shot_apply = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C14: garbled state machine with 2 junk paths (n2 is junk there too) -> clean body, same captures
+									 
 									local image = ...
 									local text = modules_b_ref_s.shots[image]
 									if type(text) ~= "string" then
@@ -122807,14 +123020,14 @@ end
 											local value
 											if not ((modules_b_ref_t.shots[image2]) ~= value) then
 												u1 = modules_b_ref_t
-												u1.shots[image2] = c623[6][c623[5]][13] -- K[13] = false
+												u1.shots[image2] = c623[6][c623[5]][13]  
 												imageChanged = image2:GetPropertyChangedSignal("Image")
 												imageChanged:Connect(function(...)
 													if not (3416 <= (fn_value(2363))) then
 														while true do
 															if not c623[6][c623[5]][85] then
 																break
-															end -- K[85] = true
+															end  
 															continue
 														end
 														do return end
@@ -122824,7 +123037,7 @@ end
 														if not (r116 < 8226) then
 															do return end
 														end
-														-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+														 
 														do return end
 													end
 													local value
@@ -122835,16 +123048,16 @@ end
 													end
 													if modules_b_ref_t.shot_parse(image) then
 														if not (image) then
-															image = c623[6][c623[5]][13] -- K[13] = false
+															image = c623[6][c623[5]][13]  
 														end
 													else
-														image = c623[6][c623[5]][13] -- K[13] = false
+														image = c623[6][c623[5]][13]  
 													end
 													shots[image2] = image
 													if not modules_b_ref_t.shots[image2] then
 														do return end
 													end
-													task.spawn(modules_b_ref_t.shot_apply, image2) -- [fix 11-08 C_loadout_cosmetics] C15: was UNRESOLVED bit32 (n2 spawns shot_apply)
+													task.spawn(modules_b_ref_t.shot_apply, image2)  
 												end)
 												shotParse = modules_b_ref_t.shot_parse
 												image = image2.Image
@@ -122860,14 +123073,14 @@ end
 										local value2
 										if not ((modules_b_ref_t.shots[image2]) ~= value2) then
 											u1 = modules_b_ref_t
-											u1.shots[image2] = c623[6][c623[5]][13] -- K[13] = false
+											u1.shots[image2] = c623[6][c623[5]][13]  
 											imageChanged = image2:GetPropertyChangedSignal("Image")
 											imageChanged:Connect(function(...)
 												if not (3416 <= (fn_value(2363))) then
 													while true do
 														if not c623[6][c623[5]][85] then
 															break
-														end -- K[85] = true
+														end  
 														continue
 													end
 													do return end
@@ -122877,7 +123090,7 @@ end
 													if not (r116 < 8226) then
 														do return end
 													end
-													-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+													 
 													do return end
 												end
 												local value
@@ -122888,16 +123101,16 @@ end
 												end
 												if modules_b_ref_t.shot_parse(image) then
 													if not (image) then
-														image = c623[6][c623[5]][13] -- K[13] = false
+														image = c623[6][c623[5]][13]  
 													end
 												else
-													image = c623[6][c623[5]][13] -- K[13] = false
+													image = c623[6][c623[5]][13]  
 												end
 												shots[image2] = image
 												if not modules_b_ref_t.shots[image2] then
 													do return end
 												end
-												task.spawn(modules_b_ref_t.shot_apply, image2) -- [fix 11-08 C_loadout_cosmetics] C15: was UNRESOLVED bit32 (n2 spawns shot_apply)
+												task.spawn(modules_b_ref_t.shot_apply, image2)  
 											end)
 											shotParse = modules_b_ref_t.shot_parse
 											image = image2.Image
@@ -122955,7 +123168,7 @@ end
 								local c632 = CELL(R, 118)
 								player_added.callback = function(...)
 									flags_b_ref_149.profile_avatar_enabled = (...)
-									modules_b_ref_x.refresh(false, c632[6][c632[5]][1]) -- K[1] = 0
+									modules_b_ref_x.refresh(false, c632[6][c632[5]][1])  
 								end
 								R[4](R[5], player_added)
 								R[5] = r50_6
@@ -123001,7 +123214,7 @@ end
 								player_added.callback = function(...)
 									flags_b_ref_152.profile_others_avatar_value = (...)
 									if flags_b_ref_152.profile_others_avatar_enabled then
-										modules_b_ref_22.refresh(c639[6][c639[5]][85], 0.6) -- K[85] = true
+										modules_b_ref_22.refresh(c639[6][c639[5]][85], 0.6)  
 									end
 								end
 								R[4](R[5], player_added)
@@ -123009,7 +123222,7 @@ end
 								R[7] = setmetatable
 								R[5] = {}
 								player_added = {}
-								player_added.__mode = R[118][178] -- K[178] = "k"
+								player_added.__mode = R[118][178]  
 								modules_b.binders = R[7](R[5], player_added)
 								local fields = {}
 								local r35_8_v2 = {}
@@ -123026,13 +123239,13 @@ end
 								r37_25.attribute = "IsRobloxEmployee"
 								r37_25.own = "profile_employee"
 								r37_25.others = "profile_others_employee"
-								player_added = R[118][85] -- K[85] = true
+								player_added = R[118][85]  
 								r37_25.value = player_added
 								local r38_10 = {}
 								r38_10.attribute = "GroupRank"
 								r38_10.own = "profile_nosniy"
 								r38_10.others = "profile_others_nosniy"
-								player_added = R[118][56] -- K[56] = 255
+								player_added = R[118][56]  
 								r38_10.value = player_added
 								CLOSEK(R, 39)
 								R[39] = {}
@@ -123071,7 +123284,7 @@ end
 												end
 											else
 												value = value4
-											end -- K[85] = true
+											end  
 											do return value end
 										end
 										if not flags_b_ref_153[(others .. "_enabled")] then
@@ -123112,7 +123325,7 @@ end
 											end
 										else
 											value = value4
-										end -- K[85] = true
+										end  
 										do return value end
 									end
 									if not flags_b_ref_153[(others .. "_enabled")] then
@@ -123143,14 +123356,14 @@ end
 									local r23
 									local r22
 									r22, r23, r24, r25 = ...
-									r23.writing = c642[6][c642[5]][85] -- K[85] = true
+									r23.writing = c642[6][c642[5]][85]  
 									pcall(r22.SetAttribute, r22, r24, r25)
 									r23.writing = false
 								end
 								modules_b.write = R[4]
 								local modules_b_ref_23 = modules_b
 								modules_b.set = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C16: lifted body called R_1[34] (nil) on the first set and hit junk at pc 94 -> clean n2 semantics
+									 
 									local instance, attr, val = ...
 									if typeof(instance) ~= "Instance" then
 										return
@@ -123290,7 +123503,7 @@ end
 								R[39] = {}
 								R[39].flag = "profile_others_level"
 								R[39].name = "others level"
-								R[5] = R[118][117] -- K[117] = "0"
+								R[5] = R[118][117]  
 								R[39].text = R[5]
 								R[39].others = true
 								r40_5 = {}
@@ -123321,7 +123534,7 @@ end
 								local r45_3 = {}
 								r45_3.flag = "profile_others_nosniy"
 								r45_3.name = "others nosniy's team badge"
-								r45_3.others = R[118][85] -- K[85] = true
+								r45_3.others = R[118][85]  
 								fields = R[47]
 								table.move({
 									r35_8_v2,
@@ -123399,7 +123612,7 @@ end
 										r7_206.type = "toggle"
 										r7_206.name = R[48].name
 										r7_206.flag = R[48].flag
-										r7_206.default = R[118][13] -- K[13] = false
+										r7_206.default = R[118][13]  
 										local flags_b_ref_156 = flags_b
 										local c524 = R[48]
 										local modules_b_ref_29 = modules_b
@@ -123427,7 +123640,7 @@ end
 											arg2 = arg3
 										end
 									end
-									-- [fix G19] n2 57047: both branches were junk
+									 
 									if flags_b_ref_157[(arg2 .. "_enabled")] then
 										do return tonumber((flags_b_ref_157[(arg2 .. "_value")])) end
 									end
@@ -123480,7 +123693,7 @@ end
 										if flag2 then
 											flag2 = c495.equippedCosmetics[flag]
 										end
-										local flag3 = (type(flag2)) == c496[6][c496[5]][193] -- K[193] = "table"
+										local flag3 = (type(flag2)) == c496[6][c496[5]][193]  
 										if flag3 then
 											flag3 = flag2.Skin
 										end
@@ -123511,7 +123724,7 @@ end
 									end
 									if typeof(r33) ~= c497[6][c497[5]][191] then
 										do return r34_3 end
-									end -- K[191] = "Instance"
+									end  
 									local r3 = table.clone(r34_3)
 									local level = modules_b_ref_30.number(r33, "profile_level", "profile_others_level")
 									local ranked_current_elo = modules_b_ref_30.number(r33, "profile_elo", "profile_others_elo")
@@ -123531,7 +123744,7 @@ end
 									local R_1 = {}
 									local r6 = ...
 									if not (fn_value_b(3003) <= 12059) then
-										-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+										 
 										do return end
 									end
 									local r12 = {}
@@ -123612,7 +123825,7 @@ end
 									local R_1 = {}
 									local fn_value, t23147841_1, t23147842_1, t23147843_1
 									local vG_1, vj_1 = nil, 234518365
-									local r6_5 = type(modules_c_ref_b) == c510[6][c510[5]][193] -- K[193] = "table"
+									local r6_5 = type(modules_c_ref_b) == c510[6][c510[5]][193]  
 									if r6_5 then
 										r6_5 = getmetatable(modules_c_ref_b)
 									end
@@ -123714,12 +123927,12 @@ end
 										if not (subject) then
 											subject = value2
 										end
-									end -- K[191] = "Instance"
+									end  
 									do return subject end
 								end
 								local modules_b_ref_34 = modules_b
 								modules_b.headshot = function(...)
-									-- [fix G19] n2 57268: CONSTANTS.HEADSHOT_IMAGE lookup path was junk
+									 
 									local arg = ...
 									local id = profile_avatar_id and profile_avatar_id(arg)
 									if not id then
@@ -123905,10 +124118,10 @@ end
 									r10_2.profile_status_value = "Prime"
 									r10_2.profile_influencer = false
 									r10_2.profile_employee = false
-									r10_2.profile_nosniy = c538[6][c538[5]][13] -- K[13] = false
+									r10_2.profile_nosniy = c538[6][c538[5]][13]  
 									r10_2.profile_others_level_enabled = false
 									r10_2.profile_others_level_value = "0"
-									r10_2.profile_others_streak_enabled = c538[6][c538[5]][13] -- K[13] = false
+									r10_2.profile_others_streak_enabled = c538[6][c538[5]][13]  
 									r10_2.profile_others_streak_value = "0"
 									r10_2.profile_others_elo_enabled = false
 									r10_2.profile_others_elo_value = "0"
@@ -123955,7 +124168,7 @@ end
 								local c544 = R[25]
 								local c545 = CELL(R, 118)
 								apply_leaderboard_spoof = function(...)
-									-- [fix 11-08 C_loadout_cosmetics] C18: lifted body was cut at a Luraph self-loop. n2 logic: cache the real list, put us first with the value.
+									 
 									local arg = ...
 									local serial = c541.LeaderboardSerials and c541.LeaderboardSerials[arg]
 									if not serial then
@@ -124031,7 +124244,7 @@ end
 											value6, value7, text_b = fn_value()
 											if not value6 then
 												do
-													return -- [fix 11-08 C_loadout_cosmetics] C19: iterator finished right after an enabled leaderboard (was UNRESOLVED opcode, n2: return)
+													return  
 												end
 											end
 											text = text_b
@@ -124062,11 +124275,11 @@ end
 								if display_name then
 									display_name = display_name.DisplayName
 									if not display_name then
-										-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+										 
 										display_name = t22338947
 									end
 								else
-									-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+									 
 									display_name = t22338947
 								end
 								do
@@ -124098,7 +124311,7 @@ end
 										flags_b_ref_163.leaderboard_value = "9999"
 									end
 									local order = c477.Order
-									-- [fix 11-08 C_loadout_cosmetics] C17: the loop over LeaderboardLibrary.Order was lost (junk register 65). n2: turn every leaderboard_* toggle off
+									 
 									if type(order) == "table" then
 										for _, value_b in order do
 											local key = "leaderboard_" .. tostring(value_b)
@@ -124124,7 +124337,7 @@ end
 											if flags_b_ref_164.aco_infinite_range then
 												visible = false
 											else
-												visible = c480[6][c480[5]][85] -- K[85] = true
+												visible = c480[6][c480[5]][85]  
 												if not (visible) then
 													visible = false
 												end
@@ -124155,7 +124368,7 @@ end
 								r212_170.type = "toggle"
 								r212_170.name = "collect health"
 								r212_170.flag = "aco_health"
-								r212_170.default = R[118][85] -- K[85] = true
+								r212_170.default = R[118][85]  
 								R[4].aco_health = R[3](R[211], r212_170)
 								R[4] = ui_refs
 								R[211] = r174
@@ -124255,7 +124468,7 @@ end
 								r212_170.decimal = 0.1
 								r212_170.default = 4
 								r212_170.suffix = " studs"
-								r212_170.seperator = R[118][85] -- K[85] = true
+								r212_170.seperator = R[118][85]  
 								R[4].zombie_auto_ahead = R[3](R[211], r212_170)
 								sync_aco_range()
 								R[3] = r213.depends
@@ -124290,7 +124503,7 @@ end
 									local cos = math.cos
 									local list = table.pack(math.rad(degrees))
 									cos = arg * (cos(unpack(list, 1, list.n)))
-									list = c569[6][c569[5]][68] - arg -- K[68] = 1
+									list = c569[6][c569[5]][68] - arg  
 									local sin = math.sin
 									local list2 = table.pack(math.rad(degrees))
 									list = (cos + (list * (sin(unpack(list2, 1, list2.n))))) % 1
@@ -124302,7 +124515,7 @@ end
 										value2 = arg3
 									else
 										value = arg3
-										number = (list - c569[6][c569[5]][172]) * 2 -- K[172] = 0.5
+										number = (list - c569[6][c569[5]][172]) * 2  
 										lerp = arg3.Lerp
 										value2 = arg4
 									end
@@ -124336,9 +124549,9 @@ end
 										create_overlay_text = function(...)
 											local R_1 = {}
 											local text_label = Instance.new("TextLabel")
-											text_label.BackgroundTransparency = c482[6][c482[5]][68] -- K[68] = 1
+											text_label.BackgroundTransparency = c482[6][c482[5]][68]  
 											text_label.AutomaticSize = Enum.AutomaticSize.XY
-											local size = UDim2.fromOffset(0, c482[6][c482[5]][1]) -- K[1] = 0
+											local size = UDim2.fromOffset(0, c482[6][c482[5]][1])  
 											text_label.Size = size
 											text_label.Font = gotham_bold
 											text_label.TextXAlignment = Enum.TextXAlignment.Left
@@ -124371,14 +124584,14 @@ end
 										R[4] = {}
 										R[5] = {}
 										CLOSEK(R, 13)
-										R[13] = R[118][178] -- K[178] = "k"
+										R[13] = R[118][178]  
 										R[5].__mode = R[13]
 										R[3] = R[7](R[4], R[5])
 										display_font_applied = R[3]
 										local c488 = CELL(R, 118)
 										display_font_face = function(...)
-											-- [fix 11-08 sound_indicators] RECONSTRUCTED (n2 lift; the font load / cache paths were junk errors): Font of a custom
-											-- display font (Sleepy.gg/esp/<name>.font), cached (false = not available); nil for the built-in fonts
+											 
+											 
 											local name = ...
 											if not DISPLAY_FONT_CUSTOM[name] then
 												return nil
@@ -124390,7 +124603,7 @@ end
 													if isfile(path) then
 														return Font.new(getcustomasset(path))
 													end
-													return c488[6][c488[5]][13] -- K[13] = false
+													return c488[6][c488[5]][13]  
 												end)
 												face = ok and result or false
 												DISPLAY_FONT_FACES[name] = face
@@ -124400,7 +124613,7 @@ end
 										local code_ref = code
 										local c491 = CELL(R, 118)
 										apply_display_font = function(...)
-											-- [fix 11-08 sound_indicators] RECONSTRUCTED (n2 lift; both apply paths were junk errors)
+											 
 											local label, name = ...
 											name = name or "Code"
 											if display_font_applied[label] == name then
@@ -124441,7 +124654,7 @@ end
 									R[1] = 499563753
 									R[3] = R[3].Color
 									if not R[3] then
-										R[3] = Color3.new(R[118][68], 1, 1) -- K[68] = 1
+										R[3] = Color3.new(R[118][68], 1, 1)  
 									end
 									hit_marker.Color = R[3]
 									R[3] = Config
@@ -124464,10 +124677,10 @@ end
 									hit_marker.Color = R[3]
 									local r92_4 = {}
 									local r93_2 = 0
-									local r94_3 = R[118][13] -- K[13] = false
-									local r95_3 = R[118][13] -- K[13] = false
-									R[3] = R[118][68] -- K[68] = 1
-									R[4] = R[118][38] -- K[38] = 4
+									local r94_3 = R[118][13]  
+									local r95_3 = R[118][13]  
+									R[3] = R[118][68]  
+									R[4] = R[118][38]  
 									vq = 1
 									vs = R[4] + 0
 									vG = R[3] - vq
@@ -124486,7 +124699,7 @@ end
 										R[3] = Vector2.new(0.5, 0.5)
 										R[14].AnchorPoint = R[3]
 										R[14].Visible = false
-										R[4] = R[118][65] -- K[65] = 60
+										R[4] = R[118][65]  
 										R[14].ZIndex = R[4]
 										R[14].Parent = screen_gui_b
 										r92_4[R[13]] = R[14]
@@ -124508,7 +124721,7 @@ end
 												local r11
 												local r10
 												r8, r9, r10, r11, r12 = ...
-												local r3_16 = c449[6][c449[5]][38] -- K[38] = 4
+												local r3_16 = c449[6][c449[5]][38]  
 												vq_1 = 1
 												vs_1 = r3_16 + 0
 												vG_1 = 1
@@ -124516,7 +124729,7 @@ end
 												if vW_1 then
 													local position = vG_1
 													local part = r92_4[position]
-													local r14_4 = -c449[6][c449[5]][68] -- K[68] = 1
+													local r14_4 = -c449[6][c449[5]][68]  
 													if r14_4 then
 														do
 															local loop_exit_2
@@ -124545,7 +124758,7 @@ end
 																				break
 																			end
 																		end
-																		r14_4 = -c449[6][c449[5]][68] -- K[68] = 1
+																		r14_4 = -c449[6][c449[5]][68]  
 																		if not r14_4 then
 																			loop_exit_1 = 1
 																			break
@@ -124557,7 +124770,7 @@ end
 																		if position == c449[6][c449[5]][40] then
 																			loop_exit_1 = 2
 																			break
-																		end -- K[40] = 2
+																		end  
 																		r15_4 = 1
 																	end
 																	if loop_exit_1 == 1 then
@@ -124587,7 +124800,7 @@ end
 																		if not (position == c449[6][c449[5]][40]) then
 																			r15 = 1
 																			break
-																		end -- K[40] = 2
+																		end  
 																	end
 																	r15 = -1
 																until true
@@ -124610,7 +124823,7 @@ end
 																		break
 																	end
 																end
-																r14 = -c449[6][c449[5]][68] -- K[68] = 1
+																r14 = -c449[6][c449[5]][68]  
 																if not r14 then
 																	loop_exit_3 = 1
 																	break
@@ -124655,7 +124868,7 @@ end
 														r94_3 = true
 														local viewport_size = camera_b.ViewportSize
 														local fn_value = Vector2.new
-														local r4_7 = viewport_size.X * c457[6][c457[5]][172] -- K[172] = 0.5
+														local r4_7 = viewport_size.X * c457[6][c457[5]][172]  
 														hitmarker_length = false
 														r3_2 = fn_value(r4_7, viewport_size.Y * 0.5)
 														if Config.HitMarker then
@@ -124665,7 +124878,7 @@ end
 															end
 														end
 														local fn_value_b = Color3.new
-														local r7_2 = c457[6][c457[5]][68] -- K[68] = 1
+														local r7_2 = c457[6][c457[5]][68]  
 														local r5_4 = 1
 														hitmarker_length = 1
 														color_b = fn_value_b(r5_4, hitmarker_length, r7_2)
@@ -124723,7 +124936,7 @@ end
 																										break
 																									end
 																								end
-																								r4_2 = c457[6][c457[5]][38] -- K[38] = 4
+																								r4_2 = c457[6][c457[5]][38]  
 																							until true
 																							if loop_exit_1 == 1 then
 																								loop_exit_2 = 1
@@ -124822,7 +125035,7 @@ end
 												end
 												local r2 = r93_2
 												do
-													-- [fix 11-07] RECONSTRUCTED hitmarker hide / fade (block never decrypted live); was error "self-loop at block 48" every frame
+													 
 													local remaining = (tonumber(r2) or 0) - os.clock()
 													if remaining <= 0 then
 														for i = 1, 4 do
@@ -124860,8 +125073,8 @@ end
 										local c462 = CELL(R, 118)
 										ch_rebuild_text = function(...)
 											local text = (getgenv().crosshair).text
-											-- [fix 11-08 crosshair] same logic as before, plus: a non-string text is tostring()ed (#text errored on numbers), and the
-											-- previous per-character labels are hidden + destroyed when the text changes (they used to stay frozen on screen).
+											 
+											 
 											if text ~= nil and text ~= false and type(text) ~= "string" then
 												text = tostring(text)
 											end
@@ -124912,8 +125125,8 @@ end
 										local math_floor_precision_b_ref_b = math_floor_precision_b
 										local r161 = false
 										local r32_4 = {}
-										R[33] = R[118][1] -- K[1] = 0
-										R[35] = R[118][81] -- K[81] = 180
+										R[33] = R[118][1]  
+										R[35] = R[118][81]  
 										table.move({ R[33], 90, R[35], 270 }, 1, 4, 1, r32_4)
 										R[33] = Color3.new(0, 0, 0)
 										R[162] = "^" .. local_player.Name
@@ -124938,7 +125151,7 @@ end
 											end
 											if instance_h then
 												if instance_h.Parent then
-													-- [fix 11-07] RECONSTRUCTED: cached muzzle attachment still parented -> its position; was a junk path looping 31 -> 26 -> 27 forever (froze on the 2nd muzzle lookup)
+													 
 													local instance_b = math_floor_precision_b_ref_c
 													if instance_b and instance_b.Parent then
 														do return instance_h.WorldPosition end
@@ -125062,9 +125275,9 @@ end
 											flush_queued_sounds()
 											crosshair = getgenv().crosshair
 											now = os.clock()
-											-- [fix 11-08 crosshair] guards: no crosshair config -> nothing to step; the label-list cell (c577 = R[96]) must
-											-- hold a table (the pre-CLOSEK build had the main loop's number in it -> "attempt to get length of a number value"
-											-- every frame at the 4 `#c577[6][c577[5]]` reads); refreshrate may be missing.
+											 
+											 
+											 
 											if type(crosshair) == "table" then
 												if type(r96_9) ~= "table" then
 													r96_9 = {}
@@ -125075,7 +125288,7 @@ end
 													if crosshair.enabled then
 														u2_12 = 1
 													else
-														u2_12 = c574[6][c574[5]][1] -- K[1] = 0
+														u2_12 = c574[6][c574[5]][1]  
 													end
 													u3 = r99_3
 													number2 = u2_12 - r99_3
@@ -125101,7 +125314,7 @@ end
 																				end
 																				if target_screen_point then
 																					do
-																						-- [fix 11-08 crosshair] pcall + type check: no / bad target -> screen centre (pc 331)
+																						 
 																						local okTarget, targetPos = pcall(target_screen_point)
 																						if okTarget and typeof(targetPos) == "Vector2" then
 																							goal = targetPos
@@ -125113,12 +125326,12 @@ end
 																						break
 																					end
 																				end
-																				goal = camera_c.ViewportSize / c574[6][c574[5]][40] -- K[40] = 2
+																				goal = camera_c.ViewportSize / c574[6][c574[5]][40]  
 																				break
 																			end
 																		else
 																			do
-																				-- [fix 11-08 crosshair] pcall: a muzzle lookup error falls back to the screen centre instead of killing the frame
+																				 
 																				local okMuzzle, muzzlePos = pcall(getMuzzlePosition)
 																				if okMuzzle and typeof(muzzlePos) == "Vector3" then
 																					result = muzzlePos
@@ -125159,7 +125372,7 @@ end
 																		end
 																	end
 																	goal = crosshair.position
-																	-- [fix 11-08 crosshair] custom position missing / not a Vector2 -> screen centre (Lerp/+ would error every frame)
+																	 
 																	if typeof(goal) ~= "Vector2" then
 																		goal = camera_c.ViewportSize / 2
 																	end
@@ -125168,7 +125381,7 @@ end
 														until true
 														bounce = crosshair.bounce
 														if not bounce then
-															bounce = c574[6][c574[5]][1] -- K[1] = 0
+															bounce = c574[6][c574[5]][1]  
 														end
 														if c574[6][c574[5]][1] < bounce then
 															new = Vector2.new
@@ -125177,15 +125390,15 @@ end
 															if not bounceSpeed then
 																bounceSpeed = 1
 															end
-															goal = goal + (new(0, ((sin2((((now * bounceSpeed) * 3.141592653589793) * c574[6][c574[5]][40]))) * bounce))) -- K[40] = 2
-														end -- K[1] = 0
+															goal = goal + (new(0, ((sin2((((now * bounceSpeed) * 3.141592653589793) * c574[6][c574[5]][40]))) * bounce)))  
+														end  
 														clamp = math.clamp
 														lerp = crosshair.lerp
 														if not lerp then
 															lerp = 20
 														end
 														repeat
-															alpha = clamp((lerp / 20), c574[6][c574[5]][173], c574[6][c574[5]][68]) -- K[68] = 1; K[173] = 0.050000000000000003
+															alpha = clamp((lerp / 20), c574[6][c574[5]][173], c574[6][c574[5]][68])  
 															if math_floor_precision_b_ref_b then
 																if alpha < 1 then
 																	value_b = math_floor_precision_b_ref_b
@@ -125243,7 +125456,7 @@ end
 																	length = #r96_9
 																	gradientRotation = crosshair.gradient_rotation
 																	if not gradientRotation then
-																		gradientRotation = c574[6][c574[5]][1] -- K[1] = 0
+																		gradientRotation = c574[6][c574[5]][1]  
 																	end
 																	if crosshair.gradient_animate then
 																		gradientSpeed = crosshair.gradient_speed
@@ -125264,7 +125477,7 @@ end
 																			repeat
 																				keyW2 = keyW
 																				if (length > 1) then
-																					number7 = (keyW2 - c574[6][c574[5]][68]) / (length - 1) -- K[68] = 1
+																					number7 = (keyW2 - c574[6][c574[5]][68]) / (length - 1)  
 																					if number7 then
 																						break
 																					end
@@ -125275,9 +125488,9 @@ end
 																				label = r96_9[keyW2]
 																				label.Visible = true
 																				label.Position = UDim2.fromOffset(offsetX, offsetY)
-																				-- [fix 11-08 crosshair] missing gradient colours fall back to crosshair_color / white (getGradientColor Lerps them)
+																				 
 																				label.TextColor3 = getGradientColor(number7, gradientRotation, crosshair.color1 or crosshair.crosshair_color or Color3.new(1, 1, 1), crosshair.color2 or crosshair.color1 or crosshair.crosshair_color or Color3.new(1, 1, 1), crosshair.color3 or crosshair.color2 or crosshair.color1 or crosshair.crosshair_color or Color3.new(1, 1, 1))
-																				number10 = number7 * c574[6][c574[5]][40] -- K[40] = 2
+																				number10 = number7 * c574[6][c574[5]][40]  
 																				if (number10 <= 1) then
 																					alpha1 = crosshair.alpha1
 																					if not alpha1 then
@@ -125302,13 +125515,13 @@ end
 																				end
 																				alpha3 = crosshair.alpha3
 																				if not alpha3 then
-																					alpha3 = c574[6][c574[5]][1] -- K[1] = 0
+																					alpha3 = c574[6][c574[5]][1]  
 																				end
 																				u2_1 = crosshair.alpha2
 																				if not u2_1 then
-																					u2_1 = c574[6][c574[5]][1] -- K[1] = 0
+																					u2_1 = c574[6][c574[5]][1]  
 																				end
-																				number3 = alpha2 + ((alpha3 - u2_1) * (number10 - c574[6][c574[5]][68])) -- K[68] = 1
+																				number3 = alpha2 + ((alpha3 - u2_1) * (number10 - c574[6][c574[5]][68]))  
 																			until true
 																			number11 = r99_3 * (1 - (math.clamp(number3, 0, 1)))
 																			label.TextTransparency = (1 - number11)
@@ -125341,11 +125554,11 @@ end
 														until true
 														u2_13 = tonumber(crosshair.rotation)
 														if not u2_13 then
-															u2_13 = c574[6][c574[5]][1] -- K[1] = 0
+															u2_13 = c574[6][c574[5]][1]  
 														end
 														if crosshair.spin then
 															do
-																-- [fix 11-08 crosshair] spin: tween_service may not be set yet while main is still loading; spin_style must be an EasingStyle
+																 
 																tweenService = tween_service or game:GetService("TweenService")
 																local spinStyle = crosshair.spin_style
 																if typeof(spinStyle) ~= "EnumItem" then
@@ -125355,7 +125568,7 @@ end
 																if spinMax == 0 then
 																	spinMax = 360
 																end
-																rotation_deg = u2_13 + ((tweenService:GetValue((((-(now * (tonumber(crosshair.spin_speed) or 0))) % spinMax) / 360), spinStyle, Enum.EasingDirection.InOut)) * c574[6][c574[5]][109]) -- K[109] = 360
+																rotation_deg = u2_13 + ((tweenService:GetValue((((-(now * (tonumber(crosshair.spin_speed) or 0))) % spinMax) / 360), spinStyle, Enum.EasingDirection.InOut)) * c574[6][c574[5]][109])  
 															end
 														end
 														if crosshair.resize then
@@ -125365,10 +125578,10 @@ end
 															number5 = resizeMin + ((sin(unpack(list, 1, list.n))) * crosshair.resize_max)
 														end
 														do
-															-- [fix 11-08 crosshair] RECONSTRUCTED (was error("UNRESOLVED: jump target unknown") = the whole line part of the
-															-- getgenv().crosshair step, so an enabled crosshair errored every frame and never drew). Same logic as the n2 lift of
-															-- this step: length (resize), rotation (+spin), radius * scale, 4 lines [5..8] + 4 outlines [1..4] from c578,
-															-- base angles c585 = {0, 90, 180, 270}, default outline colour c586, per-line colours/alphas, fade alpha c575.
+															 
+															 
+															 
+															 
 															local lineLength = tonumber(crosshair.length) or 0
 															if crosshair.resize then
 																lineLength = tonumber(number5) or lineLength
@@ -125414,17 +125627,17 @@ end
 													if not r161 then
 														number12 = 1
 														number13 = (#r96_9) + 0
-														keyW = c574[6][c574[5]][68] - number12 -- K[68] = 1
+														keyW = c574[6][c574[5]][68] - number12  
 														while true do
 															keyW = keyW + number12
 															if not (keyW <= number13) then
 																break
 															end
-															r96_9[keyW].Visible = c574[6][c574[5]][13] -- K[13] = false
+															r96_9[keyW].Visible = c574[6][c574[5]][13]  
 														end
 														number12 = 1
-														number13 = c574[6][c574[5]][118] + 0 -- K[118] = 8
-														keyW = c574[6][c574[5]][68] - number12 -- K[68] = 1
+														number13 = c574[6][c574[5]][118] + 0  
+														keyW = c574[6][c574[5]][68] - number12  
 														while true do
 															keyW = keyW + number12
 															if not (keyW <= number13) then
@@ -125443,7 +125656,7 @@ end
 										ammo_texts = {}
 										ammo_widths = {}
 										ammo_total_width = 0
-										r165 = -R[118][68] -- K[68] = 1
+										r165 = -R[118][68]  
 										r166 = ""
 										ammo_lerp_value = math_floor_precision_b
 										vq = 1
@@ -125470,7 +125683,7 @@ end
 											end
 											local number = 1
 											local number2 = AMMO_SEGMENTS + 0
-											local number3 = c470[6][c470[5]][68] - number -- K[68] = 1
+											local number3 = c470[6][c470[5]][68] - number  
 											while true do
 												number3 = number3 + number
 												if not (number3 <= number2) then
@@ -125494,9 +125707,9 @@ end
 										local math_floor_precision_b_ref_d = math_floor_precision_b
 										local c472 = CELL(R, 118)
 										get_reserve_ammo = function(...)
-											-- [fix 11-08 sound_indicators] RECONSTRUCTED (n2 lift; the "find the reserve key" paths were junk errors, so the ammo
-											-- indicator threw every frame and the whole indicator step - manipulated / ragebot lines too - never drew):
-											-- cached key, else the first RESERVE_KEYS name the item has, else 0
+											 
+											 
+											 
 											local item = ...
 											local key = math_floor_precision_b_ref_d
 											if key then
@@ -125530,7 +125743,7 @@ end
 												num = 50
 											end
 											do
-												return (1 - (clamp((num / c474[6][c474[5]][31]), c474[6][c474[5]][1], 1))) -- K[1] = 0; K[31] = 100
+												return (1 - (clamp((num / c474[6][c474[5]][31]), c474[6][c474[5]][1], 1)))  
 											end
 										end
 										R[3] = Config
@@ -125574,10 +125787,10 @@ end
 									if not hit_pack then
 										hit_pack = {}
 										R[207] = Color3.new(1, 1, 1)
-										R[208] = Color3.new(1, 1, R[118][68]) -- K[68] = 1
+										R[208] = Color3.new(1, 1, R[118][68])  
 										R[3] = Color3.new
-										R[210] = R[118][68] -- K[68] = 1
-										R[211] = R[118][68] -- K[68] = 1
+										R[210] = R[118][68]  
+										R[211] = R[118][68]  
 										vj = table.pack(R[3](R[210], R[211], 1))
 										table.move({ R[207], R[208] }, 1, 2, 1, hit_pack)
 										table.move(vj, 1, vj.n, 3, hit_pack)
@@ -125632,7 +125845,7 @@ end
 											local r15 = {}
 											r15.mp3 = true
 											r15.wav = true
-											r15.ogg = c527[6][c527[5]][85] -- K[85] = true
+											r15.ogg = c527[6][c527[5]][85]  
 											if not (isfolder("Sleepy.gg")) then
 												makefolder("Sleepy.gg")
 											end
@@ -125658,8 +125871,8 @@ end
 													continue
 												end
 												local r2 = r15[r9:lower()]
-												-- [fix 11-08 sound_indicators] RECONSTRUCTED (body cut by junk, n2 lift): an .mp3/.wav/.ogg in Sleepy.gg/sounds becomes a
-												-- hit sound + shoot sound option named after the file
+												 
+												 
 												if r2 then
 													local name = tostring(value_ref):gsub("\\", "/"):match("([^/]+)%.%w+$")
 													local ok, asset = pcall(getcustomasset, value_ref)
@@ -125685,7 +125898,7 @@ end
 											break
 										end
 										R[50] = S1.t20915970
-										UE_HIT_SOUND_NAMES[#UE_HIT_SOUND_NAMES + R[118][68]] = R[50] -- K[68] = 1
+										UE_HIT_SOUND_NAMES[#UE_HIT_SOUND_NAMES + R[118][68]] = R[50]  
 									end
 									R[3] = table.sort
 									R[3](UE_HIT_SOUND_NAMES)
@@ -125705,7 +125918,7 @@ end
 										UE_SHOOT_SOUND_NAMES[#UE_SHOOT_SOUND_NAMES + 1] = R[53]
 									end
 									table.sort(UE_SHOOT_SOUND_NAMES)
-									table.insert(UE_SHOOT_SOUND_NAMES, 1, R[118][73]) -- K[73] = "custom"
+									table.insert(UE_SHOOT_SOUND_NAMES, 1, R[118][73])  
 									table.insert(UE_SHOOT_SOUND_NAMES, 1, "disable")
 									R[3] = {}
 									R[3].trail = "rbxassetid://6419989824"
@@ -125719,7 +125932,7 @@ end
 									R[3] = {}
 									R[3]["smallest pixel"] = 9
 									R[3]["proggy clean"] = 12
-									hit_marker = R[118][137] -- K[137] = 10
+									hit_marker = R[118][137]  
 									R[3]["pixel arial"] = hit_marker
 									R[3]["proggy tiny"] = 9
 									R[3].tahoma = 12
@@ -125732,8 +125945,8 @@ end
 									UE_AMMO_STYLES = R[34]
 									R[34] = {}
 									vV = 206388
-									R[63] = R[118][120] -- K[120] = "Mud"
-									R[66] = R[118][196] -- K[196] = "Salt"
+									R[63] = R[118][120]  
+									R[66] = R[118][196]  
 									R[35] = "ForceField"
 									R[36] = "Neon"
 									R[37] = "Plastic"
@@ -125853,7 +126066,7 @@ end
 										R[7] = {}
 										R[34] = Color3.new(1, 1, 1)
 										R[7].Fill = R[34]
-										R[7].Outline = Color3.new(1, R[118][68], 1) -- K[68] = 1
+										R[7].Outline = Color3.new(1, R[118][68], 1)  
 										vV = 206388
 									end
 									R[4].UeChams = R[7]
@@ -125861,7 +126074,7 @@ end
 									R[7] = Config.UeOverride
 									if not R[7] then
 										R[7] = {}
-										R[7].Body = Color3.new(R[118][68], 1, R[118][68]) -- K[68] = 1
+										R[7].Body = Color3.new(R[118][68], 1, R[118][68])  
 										R[7].Arm = Color3.new(1, 1, 1)
 									end
 									R[4].UeOverride = R[7]
@@ -125884,7 +126097,7 @@ end
 									hit_marker = hit_marker()
 									hit_marker = hit_marker.crosshair
 									if not hit_marker then
-										-- [fix G24] n2 14834: getgenv().crosshair missing -> create it (was a self-loop cut: main died)
+										 
 										hit_marker = {}
 									end
 									R[3].crosshair = hit_marker
@@ -125930,13 +126143,13 @@ end
 									hit_marker = hit_marker.crosshair
 									hit_marker = hit_marker.rotation
 									if not hit_marker then
-										hit_marker = R[118][1] -- K[1] = 0
+										hit_marker = R[118][1]  
 									end
 									do
 										R[3].rotation = hit_marker
 										local c552 = CELL(R, 118)
 										indicator_base = function(...)
-											-- [fix 11-07] RECONSTRUCTED (was a junk error): indicator anchor = crosshair centre (screen centre)
+											 
 											local cam = workspace.CurrentCamera
 											local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
 											do return vp.X / 2, vp.Y / 2 end
@@ -126002,7 +126215,7 @@ end
 															vs_1 = AMMO_SEGMENTS_ref + 0
 															vy_1 = 0
 															while true do
-																vy_1 = vy_1 + vj_1 -- [fix 11-07] was a junk constant (250): loop index never advanced, loop body never ran
+																vy_1 = vy_1 + vj_1  
 																vW_1 = vy_1 <= vs_1
 																if not vW_1 then
 																	break
@@ -126044,7 +126257,7 @@ end
 																r30 = false
 																if kind == "table" then
 																	local r4_30 = #indicator_ammo_style
-																	local r6_10 = c557[6][c557[5]][1] -- K[1] = 0
+																	local r6_10 = c557[6][c557[5]][1]  
 																	r9_3 = true
 																	r27 = false
 																	r29 = true
@@ -126103,13 +126316,13 @@ end
 																r165 = text_size
 																r166 = text
 																ammo_total_width = 0
-																local r3_18 = c557[6][c557[5]][68] -- K[68] = 1
+																local r3_18 = c557[6][c557[5]][68]  
 																local AMMO_SEGMENTS_ref_b = AMMO_SEGMENTS
 																vj_1 = 1
 																vs_1 = AMMO_SEGMENTS_ref_b + 0
 																vy_1 = r3_18 - vj_1
 																while true do
-																	vy_1 = vy_1 + vj_1 -- [fix 11-07] was a junk constant (250): loop index never advanced, loop body never ran
+																	vy_1 = vy_1 + vj_1  
 																	vW_1 = vy_1 <= vs_1
 																	if not vW_1 then
 																		break
@@ -126134,14 +126347,14 @@ end
 																end
 															until true
 															if r26 then
-																ammo_total_width = c557[6][c557[5]][1] -- K[1] = 0
-																local r3_11 = c557[6][c557[5]][68] -- K[68] = 1
+																ammo_total_width = c557[6][c557[5]][1]  
+																local r3_11 = c557[6][c557[5]][68]  
 																local AMMO_SEGMENTS_ref_c = AMMO_SEGMENTS
 																vj_1 = 1
 																vs_1 = AMMO_SEGMENTS_ref_c + 0
 																vy_1 = r3_11 - vj_1
 																while true do
-																	vy_1 = vy_1 + vj_1 -- [fix 11-07] was a junk constant (250): loop index never advanced, loop body never ran
+																	vy_1 = vy_1 + vj_1  
 																	vW_1 = vy_1 <= vs_1
 																	if not vW_1 then
 																		break
@@ -126182,7 +126395,7 @@ end
 																		break
 																	end
 																end
-																empty = Color3.fromRGB(255, 60, c557[6][c557[5]][65]) -- K[65] = 60
+																empty = Color3.fromRGB(255, 60, c557[6][c557[5]][65])  
 															until true
 															local r16
 															repeat
@@ -126232,7 +126445,7 @@ end
 																		break
 																	end
 																end
-																transparency_b = c557[6][c557[5]][1] -- K[1] = 0
+																transparency_b = c557[6][c557[5]][1]  
 															until true
 															local transparency_c
 															repeat
@@ -126256,7 +126469,7 @@ end
 															vs_1 = AMMO_SEGMENTS_ref_d + 0
 															vy_1 = 0
 															while true do
-																vy_1 = vy_1 + vj_1 -- [fix 11-07] was a junk constant (250): loop index never advanced, loop body never ran
+																vy_1 = vy_1 + vj_1  
 																vW_1 = vy_1 <= vs_1
 																if not vW_1 then
 																	break
@@ -126274,7 +126487,7 @@ end
 																r3_2, r4 = fn_value()
 																local crosshair = getgenv().crosshair
 																local radius = crosshair.radius
-																-- [fix 11-07] RECONSTRUCTED (was a junk error): lay the ammo segments out centred under the crosshair
+																 
 																local off = (tonumber(crosshair and crosshair.radius) or 0) + (tonumber(crosshair and (crosshair.resize and crosshair.resize_max or crosshair.length)) or 0) + 18
 																local x = (tonumber(r3_2) or 0) - (tonumber(ammo_total_width) or 0) / 2
 																for i = 1, AMMO_SEGMENTS do
@@ -126300,7 +126513,7 @@ end
 										status_line2 = create_overlay_text()
 										status_line1.Font = code
 										status_line2.Font = code
-										status_shown = R[118][13] -- K[13] = false
+										status_shown = R[118][13]  
 										status_built_at = 0
 										status_l1 = ""
 										status_l2 = ""
@@ -126320,7 +126533,7 @@ end
 											end
 											if #indicator_ragebot_style == c560[6][c560[5]][1] then
 												do return true, true end
-											end -- K[1] = 0
+											end  
 											local r10 = table.find(indicator_ragebot_style, "text") ~= r12
 											local r2 = table.find(indicator_ragebot_style, "status") ~= r11
 											do return r10, r2 end
@@ -126331,7 +126544,7 @@ end
 											local value2, value
 											value, value2 = ragebot_style_parts()
 											if not value then
-												status_split = c561[6][c561[5]][1] -- K[1] = 0
+												status_split = c561[6][c561[5]][1]  
 												if not value2 then
 													do return "" end
 												end
@@ -126342,7 +126555,7 @@ end
 												do return indicator_case("ragebot") end
 											end
 											status_split = (#(indicator_case("ragebot: ")))
-											-- [fix 11-07] RECONSTRUCTED (was a junk error): prefix + status text
+											 
 											do return indicator_case("ragebot: ") .. indicator_case(arg) end
 										end
 										local c562 = CELL(R, 118)
@@ -126372,7 +126585,7 @@ end
 																				r14 = ...
 																				r18 = status_split
 																				if r18 then
-																					sub = c562[6][c562[5]][1] -- K[1] = 0
+																					sub = c562[6][c562[5]][1]  
 																					if r18 < sub then
 																						loop_exit_1 = 1
 																						break
@@ -126392,7 +126605,7 @@ end
 																					end
 																				else
 																					r18 = -1
-																					sub = c562[6][c562[5]][1] -- K[1] = 0
+																					sub = c562[6][c562[5]][1]  
 																					if r18 < sub then
 																						loop_exit_1 = 1
 																						break
@@ -126484,7 +126697,7 @@ end
 												result = status_line2(text2)
 												do return result, "" end
 											end
-											-- [fix 11-07] RECONSTRUCTED status text for the non-attacking states (voiding / lite / hitchance / idle); was an endless loop (froze with ragebot on)
+											 
 											local text = status_target_name(hub_target)
 											local line
 											if hub_state == "voiding" then
@@ -126527,8 +126740,8 @@ end
 													do return end
 												end
 												status_shown = false
-												status_line1.Visible = c566[6][c566[5]][13] -- K[13] = false
-												status_line2.Visible = c566[6][c566[5]][13] -- K[13] = false
+												status_line1.Visible = c566[6][c566[5]][13]  
+												status_line2.Visible = c566[6][c566[5]][13]  
 												do return end
 											end
 											now = os.clock()
@@ -126559,7 +126772,7 @@ end
 												if text2 ~= status_r1 then
 													status_l1 = textColor
 													status_r1 = text2
-													status_line1.RichText = c566[6][c566[5]][85] -- K[85] = true
+													status_line1.RichText = c566[6][c566[5]][85]  
 													status_line1.Text = text2
 													status_line1.TextSize = textSize
 													status_w1 = indicator_text_width(status_line1, textColor, textSize, flags_b_ref_172.indicator_font)
@@ -126579,7 +126792,7 @@ end
 													if textSize ~= status_size then
 														status_l1 = textColor
 														status_r1 = text2
-														status_line1.RichText = c566[6][c566[5]][85] -- K[85] = true
+														status_line1.RichText = c566[6][c566[5]][85]  
 														status_line1.Text = text2
 														status_line1.TextSize = textSize
 														status_w1 = indicator_text_width(status_line1, textColor, textSize, flags_b_ref_172.indicator_font)
@@ -126659,7 +126872,7 @@ end
 												if textSize ~= status_size then
 													status_l1 = textColor
 													status_r1 = text2
-													status_line1.RichText = c566[6][c566[5]][85] -- K[85] = true
+													status_line1.RichText = c566[6][c566[5]][85]  
 													status_line1.Text = text2
 													status_line1.TextSize = textSize
 													status_w1 = indicator_text_width(status_line1, textColor, textSize, flags_b_ref_172.indicator_font)
@@ -126680,7 +126893,7 @@ end
 											status_line1.Position = UDim2.fromOffset((number2 - (status_w1 / 2)), (text + number))
 											status_line1.Visible = (status_l1 ~= "")
 											if status_l2 ~= "" then
-												status_line2.Position = (UDim2.fromOffset((number2 - (status_w2 / 2)), (((text + number) + textSize) + c566[6][c566[5]][40]))) -- K[40] = 2
+												status_line2.Position = (UDim2.fromOffset((number2 - (status_w2 / 2)), (((text + number) + textSize) + c566[6][c566[5]][40])))  
 												status_line2.Visible = true
 											else
 												status_line2.Visible = false
@@ -126700,7 +126913,7 @@ end
 										R[3] = Config.ViewModelWire
 									end
 									if not R[3] then
-										R[3] = Color3.new(R[118][68], 1, 1) -- K[68] = 1
+										R[3] = Color3.new(R[118][68], 1, 1)  
 									end
 									hit_marker.ViewModelWire = R[3]
 									hit_marker = Config
@@ -126718,14 +126931,14 @@ end
 									R[3] = Config
 									hit_marker = Config.ViewModelChams
 									if not hit_marker then
-										-- [fix G24] default-creation branch (was a self-loop cut: main died here)
+										 
 										hit_marker = {}
 									end
 									R[3].ViewModelChams = hit_marker
 									hit_marker = Config.ViewModelChams
 									R[3] = Config.ViewModelChams.Color
 									if not R[3] then
-										R[3] = Color3.fromRGB(119, 120, R[118][56]) -- K[56] = 255
+										R[3] = Color3.fromRGB(119, 120, R[118][56])  
 									end
 									hit_marker.Color = R[3]
 									R[3] = Config.ViewModelChams
@@ -126809,7 +127022,7 @@ end
 									R[3] = Config
 									local world_marker = Config.WorldMarker
 									if not world_marker then
-										-- [fix p3 G24] default-creation branch (n2 1365 / 15995): Config.WorldMarker = {} (was a self-loop cut: main died here)
+										 
 										world_marker = {}
 									end
 									R[3].WorldMarker = world_marker
@@ -126817,14 +127030,14 @@ end
 									R[3] = Config.WorldMarker.Color
 									if not R[3] then
 										R[4] = Color3.new
-										-- [fix p3 G24] default-creation branch (n2 1865): Config.WorldMarker.Color = Color3.new(1, 1, 1) (was a self-loop cut: main died here)
+										 
 										R[3] = R[4](1, 1, 1)
 									end
 									do
 										world_marker.Color = R[3]
 										gun_fx_active = {}
 										gun_fx_gun = math_floor_precision_b
-										gun_fx_generation = R[118][1] -- K[1] = 0
+										gun_fx_generation = R[118][1]  
 										get_viewmodel_gun = NATIVE[267]({ view_models })
 										gun_mesh_cache = {}
 										fetch_mesh_lines = NATIVE[7406]({})
@@ -126909,8 +127122,8 @@ end
 												do return end
 											end
 											local wireframe_handle_adornment = Instance.new("WireframeHandleAdornment")
-											wireframe_handle_adornment.AlwaysOnTop = c24[6][c24[5]][85] -- K[85] = true
-											wireframe_handle_adornment.ZIndex = c24[6][c24[5]][137] -- K[137] = 10
+											wireframe_handle_adornment.AlwaysOnTop = c24[6][c24[5]][85]  
+											wireframe_handle_adornment.ZIndex = c24[6][c24[5]][137]  
 											wireframe_handle_adornment.Thickness = 1
 											wireframe_handle_adornment.Color3 = Config.ViewModelWire
 											local viewmodel_wire_color = flags_b_ref_174.viewmodel_wire_color
@@ -126930,7 +127143,7 @@ end
 											vs_1 = r2_17 + 0
 											vy_1 = 0
 											while true do
-												vy_1 = vy_1 + vj_1 -- [fix 11-07] was a junk constant (250): loop index never advanced, loop body never ran
+												vy_1 = vy_1 + vj_1  
 												vW_1 = vy_1 <= vs_1
 												if not vW_1 then
 													break
@@ -126969,7 +127182,7 @@ end
 											else
 											end
 											do
-												return c27[6][c27[5]][13] -- K[13] = false
+												return c27[6][c27[5]][13]  
 											end
 										end
 										vm_chams_close = function(...)
@@ -127195,7 +127408,7 @@ end
 														if not num then
 															num = 0
 														end
-														local transparency = clamp(num, c36[6][c36[5]][1], 0.95) -- K[1] = 0
+														local transparency = clamp(num, c36[6][c36[5]][1], 0.95)  
 														R_1[14].transparency = transparency
 														local fn_value_d = tostring
 														local vm_chams_texture = flags_b_ref_175.vm_chams_texture
@@ -127291,7 +127504,7 @@ end
 														break
 													end
 												end
-												gun_fx_generation = gun_fx_generation + c38[6][c38[5]][68] -- K[68] = 1
+												gun_fx_generation = gun_fx_generation + c38[6][c38[5]][68]  
 												r10 = gun_fx_generation
 												clear_gun_fx()
 												gun_fx_gun = viewmodel_gun
@@ -127316,7 +127529,7 @@ end
 														fn_value(VM, r2_3, r3_2, r4)
 														vy_1 = fn_value
 														while true do
-															t17434785_1, t17434786_1, t17434787_1 = vy_1() -- [fix 11-08 C_loadout_cosmetics] C25: was (219)()
+															t17434785_1, t17434786_1, t17434787_1 = vy_1()  
 															if not t17434785_1 then
 																break
 															end
@@ -127333,7 +127546,7 @@ end
 																		break
 																	end
 																	apply_gun_fx(instance, r17, r18, r19)
-																	t25960642_1, t25960643_1, t25960644_1 = vy_1() -- [fix 11-08 C_loadout_cosmetics] C25: was (219)()
+																	t25960642_1, t25960643_1, t25960644_1 = vy_1()  
 																	if not t25960642_1 then
 																		loop_exit_3 = 1
 																		break
@@ -127379,7 +127592,7 @@ end
 													if not flags_b_ref_177.viewmodel_wire_enabled then
 														do return end
 													end
-													task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+													task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 													do return end
 												end
 												if (math.abs((result - number))) < 0.001 then
@@ -127389,7 +127602,7 @@ end
 												if not flags_b_ref_177.viewmodel_wire_enabled then
 													do return end
 												end
-												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 												do return end
 											end
 											if instance:IsA("Model") then
@@ -127413,7 +127626,7 @@ end
 													if not flags_b_ref_177.viewmodel_wire_enabled then
 														do return end
 													end
-													task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+													task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 													do return end
 												end
 												if (math.abs((result - number))) < 0.001 then
@@ -127423,7 +127636,7 @@ end
 												if not flags_b_ref_177.viewmodel_wire_enabled then
 													do return end
 												end
-												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 												do return end
 											end
 											instance = instance.Parent
@@ -127447,7 +127660,7 @@ end
 												if not flags_b_ref_177.viewmodel_wire_enabled then
 													do return end
 												end
-												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+												task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 												do return end
 											end
 											if (math.abs((result - number))) < 0.001 then
@@ -127457,7 +127670,7 @@ end
 											if not flags_b_ref_177.viewmodel_wire_enabled then
 												do return end
 											end
-											task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85]) -- K[85] = true
+											task.spawn(refresh_viewmodel_wire, c41[6][c41[5]][85])  
 											do return end
 										end
 										rebuild_queued = false
@@ -127544,7 +127757,7 @@ end
 										descendant_added_b = function(...)
 											local arg = ...
 											if arg == gun_fx_gun then
-												gun_fx_generation = (gun_fx_generation + c44[6][c44[5]][68]) -- K[68] = 1
+												gun_fx_generation = (gun_fx_generation + c44[6][c44[5]][68])  
 												clear_gun_fx()
 												local gun_fx_gun_b
 												gun_fx_gun = gun_fx_gun_b
@@ -127571,7 +127784,7 @@ end
 										r212_155.flag = "stretch_enabled"
 										r212_155.default = false
 										CLOSEK(R, 14)
-										R[14] = R[118][85] -- K[85] = true
+										R[14] = R[118][85]  
 										r212_155.seperator = R[14]
 										local flags_b_ref_179 = flags_b
 										CLOSEK(R, 14)
@@ -127753,10 +127966,10 @@ end
 										r212_155.items = R[14]
 										r212_155.seperator = false
 										CLOSEK(R, 14)
-										R[14] = R[118][13] -- K[13] = false
+										R[14] = R[118][13]  
 										r212_155.multi = R[14]
 										CLOSEK(R, 14)
-										R[14] = R[118][73] -- K[73] = "custom"
+										R[14] = R[118][73]  
 										r212_155.default = R[14]
 										R[4].chat_spam_mode = R[3](R[211], r212_155)
 										CLOSEK(R, 13)
@@ -127846,7 +128059,7 @@ end
 												do return end
 											end
 											if not (897 <= (fn_value(1169))) then
-												-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+												 
 												do return end
 											end
 											task.spawn(cosmetic_changer_sync)
@@ -127866,7 +128079,7 @@ end
 										R[13] = VIEWMODEL_DISABLE_OPTIONS
 										r212_140.items = R[13]
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r212_140.seperator = R[13]
 										r212_140.multi = true
 										CLOSEK(R, 13)
@@ -127910,10 +128123,10 @@ end
 										r212_140.flag = "viewmodel_frames_value"
 										r212_140.min = 1
 										CLOSEK(R, 13)
-										R[13] = R[118][65] -- K[65] = 60
+										R[13] = R[118][65]  
 										r212_140.max = R[13]
 										CLOSEK(R, 13)
-										R[13] = R[118][65] -- K[65] = 60
+										R[13] = R[118][65]  
 										r212_140.default = R[13]
 										r212_140.suffix = "x"
 										r212_140.seperator = true
@@ -127938,12 +128151,12 @@ end
 										r212_140.flag = "viewmodel_recoil"
 										r212_140.min = 0
 										CLOSEK(R, 13)
-										R[13] = R[118][31] -- K[31] = 100
+										R[13] = R[118][31]  
 										r212_140.max = R[13]
 										r212_140.default = 100
 										r212_140.suffix = "%"
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r212_140.seperator = R[13]
 										R[4].viewmodel_recoil = toggle_c(R[211], r212_140)
 										R[4] = ui_refs
@@ -127955,7 +128168,7 @@ end
 										r212_140.name = "chams"
 										r212_140.flag = "viewmodel_chams"
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_140.default = R[13]
 										local flags_b_ref_190 = flags_b
 										CLOSEK(R, 13)
@@ -127975,7 +128188,7 @@ end
 										r12_123.name = "fill customization"
 										r12_123.flag = "viewmodel_chams_color2"
 										viewmodel_chams = Color3.new
-										r12_123.color = viewmodel_chams(R[118][68], 1, 1) -- K[68] = 1
+										r12_123.color = viewmodel_chams(R[118][68], 1, 1)  
 										r12_123.no_alpha = true
 										CLOSEK(R, 13)
 										R[13] = function(...)
@@ -127996,7 +128209,7 @@ end
 										viewmodel_chams = Color3.new
 										r12_123.color = viewmodel_chams(1, 1, 1)
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r12_123.no_alpha = R[13]
 										CLOSEK(R, 13)
 										R[13] = function(...)
@@ -128016,7 +128229,7 @@ end
 										r212_140.flag = "viewmodel_chams_alpha_fill"
 										r212_140.min = -10
 										CLOSEK(R, 13)
-										R[13] = R[118][137] -- K[137] = 10
+										R[13] = R[118][137]  
 										r212_140.max = R[13]
 										r212_140.decimal = 0.1
 										r212_140.default = 2
@@ -128037,7 +128250,7 @@ end
 										r212_140.flag = "viewmodel_chams_alpha_outline"
 										r212_140.min = 0
 										CLOSEK(R, 13)
-										R[13] = R[118][68] -- K[68] = 1
+										R[13] = R[118][68]  
 										r212_140.max = R[13]
 										r212_140.decimal = 0.01
 										r212_140.default = 1
@@ -128108,7 +128321,7 @@ end
 										r212_140.min = -3
 										r212_140.max = 3
 										CLOSEK(R, 13)
-										R[13] = R[118][36] -- K[36] = 0.10000000000000001
+										R[13] = R[118][36]  
 										r212_140.decimal = R[13]
 										r212_140.default = 0
 										r212_140.suffix = "s"
@@ -128135,7 +128348,7 @@ end
 										r212_140 = {}
 										r212_140.name = "reset offset to default"
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r212_140.seperator = R[13]
 										local c749 = r213
 										local flags_b_ref_191 = flags_b
@@ -128223,7 +128436,7 @@ end
 										viewmodel_chams = Color3.new
 										r12_123.color = viewmodel_chams(1, 1, 1)
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r12_123.no_alpha = R[13]
 										CLOSEK(R, 13)
 										R[13] = function(...)
@@ -128257,7 +128470,7 @@ end
 										r212_140.seperator = false
 										r212_140.multi = false
 										CLOSEK(R, 13)
-										R[13] = R[118][91] -- K[91] = "ForceField"
+										R[13] = R[118][91]  
 										r212_140.default = R[13]
 										r212_140.callback = callback_c
 										R[4].viewmodel_material_value = toggle_c(R[211], r212_140)
@@ -128270,7 +128483,7 @@ end
 										r212_140.name = "wireframe"
 										r212_140.flag = "viewmodel_wireframe"
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_140.default = R[13]
 										r212_140.callback = callback_c
 										R[4].viewmodel_wireframe = toggle_c(R[211], r212_140)
@@ -128293,11 +128506,11 @@ end
 										r212_140.name = "transparency"
 										r212_140.flag = "viewmodel_body_transparency"
 										CLOSEK(R, 13)
-										R[13] = R[118][1] -- K[1] = 0
+										R[13] = R[118][1]  
 										r212_140.min = R[13]
 										r212_140.max = 100
 										CLOSEK(R, 13)
-										R[13] = R[118][31] -- K[31] = 100
+										R[13] = R[118][31]  
 										r212_140.default = R[13]
 										r212_140.suffix = "%"
 										r212_140.seperator = true
@@ -128327,7 +128540,7 @@ end
 										r12_123 = {}
 										r12_123.flag = "viewmodel_wire_color"
 										viewmodel_chams = Color3.new
-										r12_123.color = viewmodel_chams(R[118][68], 1, R[118][68]) -- K[68] = 1
+										r12_123.color = viewmodel_chams(R[118][68], 1, R[118][68])  
 										r12_123.alpha = 1
 										local c753 = CELL(R, 118)
 										local flags_b_ref_193 = flags_b
@@ -128338,7 +128551,7 @@ end
 											local vG_1, vW_1, vq_1, vs_1 = nil, 2771544630, nil, nil
 											local view_model_wire = ...
 											Config.ViewModelWire = view_model_wire
-											local r10 = c753[6][c753[5]][13] -- K[13] = false
+											local r10 = c753[6][c753[5]][13]  
 											local wire = pairs
 											local gun_fx_active_ref = gun_fx_active
 											local fn_value_b = wire
@@ -128428,7 +128641,7 @@ end
 																				do
 																					local loop_exit_6
 																					while true do
-																						local transparency = c753[6][c753[5]][1] -- K[1] = 0
+																						local transparency = c753[6][c753[5]][1]  
 																						do
 																							local loop_exit_4
 																							while true do
@@ -128515,7 +128728,7 @@ end
 																			break
 																		end
 																		local viewmodel_wire_mode = flags_b_ref_193.viewmodel_wire_mode
-																		-- [fix A_aim_camera] was a junk self-loop. n2 lift: no wire built yet + wire on -> build it (not for Glow mode)
+																		 
 																		if viewmodel_wire_mode ~= "Glow" then
 																			task.spawn(refresh_viewmodel_wire, true)
 																		end
@@ -128535,7 +128748,7 @@ end
 																while true do
 																	local wire_b = r3.wire
 																	wire_b:Clear()
-																	wire = c753[6][c753[5]][68] -- K[68] = 1
+																	wire = c753[6][c753[5]][68]  
 																	local r7_5 = #r3.lines
 																	t1380771_1 = vG_1
 																	vq_1 = 1
@@ -128550,7 +128763,7 @@ end
 																		local r6_4 = vG_1
 																		local wire_c = r3.wire
 																		local add_line = wire_c.AddLine
-																		local r16 = r3.lines[r6_4][c753[6][c753[5]][68]] -- K[68] = 1
+																		local r16 = r3.lines[r6_4][c753[6][c753[5]][68]]  
 																		wire = r3.lines[r6_4]
 																		add_line(wire_c, r16, wire[2])
 																	end
@@ -128591,7 +128804,7 @@ end
 																				viewmodel_wire_color_b = flags_b_ref_193.viewmodel_wire_color.Transparency
 																			end
 																			if not viewmodel_wire_color_b then
-																				viewmodel_wire_color_b = c753[6][c753[5]][1] -- K[1] = 0
+																				viewmodel_wire_color_b = c753[6][c753[5]][1]  
 																			end
 																			wire_d.Transparency = viewmodel_wire_color_b
 																			wire = r3.lines
@@ -128622,7 +128835,7 @@ end
 														break
 													end
 												end
-												-- [fix A_aim_camera] was a junk self-loop (error on every colour change). n2 lift: wires updated -> return
+												 
 											until true
 											do return end
 										end
@@ -128635,10 +128848,10 @@ end
 										r12_123 = {}
 										r12_123.flag = "viewmodel_glow_color"
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r12_123.no_alpha = R[13]
 										viewmodel_chams = Color3.fromRGB
-										r12_123.color = viewmodel_chams(200, 150, R[118][56]) -- K[56] = 255
+										r12_123.color = viewmodel_chams(200, 150, R[118][56])  
 										r12_123.alpha = 1
 										local flags_b_ref_194 = flags_b
 										local c756 = CELL(R, 118)
@@ -128677,7 +128890,7 @@ end
 														break
 													end
 													instance.Color = view_model_glow
-													r6 = c756[6][c756[5]][85] -- K[85] = true
+													r6 = c756[6][c756[5]][85]  
 													t3855681_1, t3855682_1, t3855683_1 = vG_1()
 													if t3855681_1 then
 														instance = t3855682_1
@@ -128762,7 +128975,7 @@ end
 										r212_140.name = "glow intensity"
 										r212_140.flag = "viewmodel_glow_intensity"
 										CLOSEK(R, 13)
-										R[13] = R[118][1] -- K[1] = 0
+										R[13] = R[118][1]  
 										r212_140.min = R[13]
 										r212_140.max = 100
 										r212_140.default = 28
@@ -128770,7 +128983,7 @@ end
 										local flags_b_ref_196 = flags_b
 										CLOSEK(R, 13)
 										R[13] = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C27: loop body wrote getfenv()[27001135915578] then junk -> clean n2 body
+											 
 											flags_b_ref_196.viewmodel_glow_intensity = (...)
 											if flags_b_ref_196.viewmodel_wire_mode == "Lines" or flags_b_ref_196.viewmodel_wire_hide_base then
 												return
@@ -128795,7 +129008,7 @@ end
 										table.move({ "Lines", "Glow", "Lines + Glow" }, 1, 3, 1, R[25])
 										r212_140.items = R[25]
 										CLOSEK(R, 13)
-										R[13] = R[118][85] -- K[85] = true
+										R[13] = R[118][85]  
 										r212_140.seperator = R[13]
 										r212_140.multi = false
 										r212_140.default = "Lines + Glow"
@@ -128839,7 +129052,7 @@ end
 										r12_123.name = "material customization"
 										r12_123.flag = "arm_body_color_value"
 										viewmodel_chams = Color3.new
-										r12_123.color = viewmodel_chams(1, 1, R[118][68]) -- K[68] = 1
+										r12_123.color = viewmodel_chams(1, 1, R[118][68])  
 										r12_123.no_alpha = true
 										CLOSEK(R, 13)
 										R[13] = function(...)
@@ -128867,14 +129080,14 @@ end
 										r212_140.name = "material"
 										r212_140.flag = "arm_material_value"
 										CLOSEK(R, 13)
-										R[13] = R[118][31] -- K[31] = 100
+										R[13] = R[118][31]  
 										r212_140.width = R[13]
 										CLOSEK(R, 13)
 										R[13] = UE_MATERIALS
 										r212_140.items = R[13]
 										r212_140.seperator = false
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_140.multi = R[13]
 										r212_140.default = "ForceField"
 										r212_140.callback = callback_c
@@ -128910,7 +129123,7 @@ end
 										R[3] = toggle_c.Character
 									end
 									if not R[3] then
-										R[3] = Color3.new(1, R[118][68], 1) -- K[68] = 1
+										R[3] = Color3.new(1, R[118][68], 1)  
 									end
 									do
 										world_marker.Character = R[3]
@@ -128928,7 +129141,7 @@ end
 										r212_109.name = "character appearance"
 										r212_109.flag = "character_override_appearance"
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_109.default = R[13]
 										CLOSEK(R, 13)
 										R[13] = ui_refs.character_override_changed
@@ -128954,7 +129167,7 @@ end
 										local items_w = {}
 										items_w.name = "material customization"
 										items_w.flag = "character_body_color_value"
-										items_w.color = Color3.new(1, 1, R[118][68]) -- K[68] = 1
+										items_w.color = Color3.new(1, 1, R[118][68])  
 										items_w.no_alpha = true
 										CLOSEK(R, 13)
 										R[13] = function(...)
@@ -128972,7 +129185,7 @@ end
 										r212_109.name = "material"
 										r212_109.flag = "character_material"
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_109.default = R[13]
 										CLOSEK(R, 13)
 										R[13] = ui_refs.character_override_changed
@@ -128986,13 +129199,13 @@ end
 										r212_109.name = "material"
 										r212_109.flag = "character_material_value"
 										CLOSEK(R, 13)
-										R[13] = R[118][31] -- K[31] = 100
+										R[13] = R[118][31]  
 										r212_109.width = R[13]
 										CLOSEK(R, 13)
 										R[13] = UE_MATERIALS
 										r212_109.items = R[13]
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_109.seperator = R[13]
 										r212_109.multi = false
 										r212_109.default = "ForceField"
@@ -129039,7 +129252,7 @@ end
 										r212_109.name = "remove vignette"
 										r212_109.flag = "item_remove_vignette"
 										CLOSEK(R, 13)
-										R[13] = R[118][13] -- K[13] = false
+										R[13] = R[118][13]  
 										r212_109.default = R[13]
 										r212_109.seperator = true
 										R[4].item_remove_vignette = toggle_d(R[211], r212_109)
@@ -129215,7 +129428,7 @@ end
 									items_x.name = "start color"
 									items_x.flag = "custom_tracer_color"
 									world_marker = Color3.new
-									items_x.color = world_marker(R[118][68], 1, 1) -- K[68] = 1
+									items_x.color = world_marker(R[118][68], 1, 1)  
 									items_x.no_alpha = true
 									CLOSEK(R, 13)
 									R[13] = function(...)
@@ -129233,7 +129446,7 @@ end
 									world_marker = Color3.new
 									items_x.color = world_marker(1, 1, 1)
 									CLOSEK(R, 13)
-									R[13] = R[118][85] -- K[85] = true
+									R[13] = R[118][85]  
 									items_x.no_alpha = R[13]
 									CLOSEK(R, 13)
 									R[13] = function(...)
@@ -129250,7 +129463,7 @@ end
 									r212_91.name = "outline"
 									r212_91.flag = "custom_tracer_outline"
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.default = R[13]
 									R[4].custom_tracer_outline = R[3](R[211], r212_91)
 									R[4] = ui_refs
@@ -129265,7 +129478,7 @@ end
 									R[13] = UE_TRACER_STYLES
 									r212_91.items = R[13]
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.seperator = R[13]
 									r212_91.multi = false
 									CLOSEK(R, 13)
@@ -129283,7 +129496,7 @@ end
 									r212_91.max = 3
 									r212_91.decimal = 0.1
 									CLOSEK(R, 13)
-									R[13] = R[118][68] -- K[68] = 1
+									R[13] = R[118][68]  
 									r212_91.default = R[13]
 									r212_91.suffix = "s"
 									R[4].custom_tracer_lifetime = R[3](R[211], r212_91)
@@ -129295,12 +129508,12 @@ end
 									r212_91.name = "fade"
 									r212_91.flag = "custom_tracer_fade"
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.min = R[13]
 									r212_91.max = 3
 									r212_91.decimal = 0.1
 									CLOSEK(R, 13)
-									R[13] = R[118][68] -- K[68] = 1
+									R[13] = R[118][68]  
 									r212_91.default = R[13]
 									r212_91.suffix = "s"
 									R[4].custom_tracer_fade = R[3](R[211], r212_91)
@@ -129325,10 +129538,10 @@ end
 									r212_91.name = "size"
 									r212_91.flag = "custom_tracer_width"
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.min = R[13]
 									CLOSEK(R, 13)
-									R[13] = R[118][187] -- K[187] = 3
+									R[13] = R[118][187]  
 									r212_91.max = R[13]
 									r212_91.decimal = 0.1
 									r212_91.default = 0.6
@@ -129357,7 +129570,7 @@ end
 									r212_91.max = 1
 									r212_91.decimal = 0.1
 									CLOSEK(R, 13)
-									R[13] = R[118][68] -- K[68] = 1
+									R[13] = R[118][68]  
 									r212_91.default = R[13]
 									R[4].custom_tracer_emission = R[3](R[211], r212_91)
 									R[4] = ui_refs
@@ -129402,7 +129615,7 @@ end
 									r212_91.name = "sound"
 									r212_91.flag = "shoot_sound_change_value"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.width = R[13]
 									CLOSEK(R, 13)
 									R[13] = UE_SHOOT_SOUND_NAMES
@@ -129434,7 +129647,7 @@ end
 									r212_91.min = 0.2
 									r212_91.max = 5
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.decimal = R[13]
 									r212_91.default = 1
 									r212_91.suffix = "x"
@@ -129448,7 +129661,7 @@ end
 									r212_91.flag = "shoot_sound_volume"
 									r212_91.min = 0
 									CLOSEK(R, 13)
-									R[13] = R[118][40] -- K[40] = 2
+									R[13] = R[118][40]  
 									r212_91.max = R[13]
 									r212_91.decimal = 0.1
 									r212_91.default = 0.3
@@ -129464,7 +129677,7 @@ end
 									r212_91.min = 0
 									r212_91.max = 100
 									CLOSEK(R, 13)
-									R[13] = R[118][1] -- K[1] = 0
+									R[13] = R[118][1]  
 									r212_91.default = R[13]
 									r212_91.suffix = "%"
 									R[4].shoot_sound_start = R[3](R[211], r212_91)
@@ -129491,7 +129704,7 @@ end
 									r212_91.name = "enabled"
 									r212_91.flag = "hit_sounds_enabled"
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.default = R[13]
 									R[4].hit_sounds_enabled = R[3](R[211], r212_91)
 									R[4] = ui_refs
@@ -129502,7 +129715,7 @@ end
 									r212_91.name = "volume"
 									r212_91.flag = "hit_sounds_volume"
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.min = R[13]
 									r212_91.max = 2
 									r212_91.decimal = 0.1
@@ -129517,7 +129730,7 @@ end
 									r212_91.name = "sound"
 									r212_91.flag = "hit_sounds_selected"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.width = R[13]
 									CLOSEK(R, 13)
 									R[13] = UE_HIT_SOUND_NAMES
@@ -129617,7 +129830,7 @@ end
 									r212_91.flag = "crosshair_enabled"
 									r212_91.default = false
 									R[4].crosshair_enabled = R[3](R[211], r212_91)
-									R[3] = R[118][68] -- K[68] = 1
+									R[3] = R[118][68]  
 									vq = 1
 									vs = 4
 									vG = R[3] - vq
@@ -129720,7 +129933,7 @@ end
 									r212_91.name = "rotation"
 									r212_91.flag = "crosshair_rotation"
 									CLOSEK(R, 13)
-									R[13] = R[118][1] -- K[1] = 0
+									R[13] = R[118][1]  
 									r212_91.min = R[13]
 									r212_91.max = 360
 									r212_91.default = 0
@@ -129735,7 +129948,7 @@ end
 									r212_91.min = 0
 									r212_91.max = 5
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.decimal = R[13]
 									r212_91.default = 0.2
 									r212_91.suffix = "rps"
@@ -129747,7 +129960,7 @@ end
 									r212_91.name = "bounce"
 									r212_91.flag = "crosshair_bounce"
 									CLOSEK(R, 13)
-									R[13] = R[118][1] -- K[1] = 0
+									R[13] = R[118][1]  
 									r212_91.min = R[13]
 									r212_91.max = 300
 									r212_91.default = 0
@@ -129786,7 +129999,7 @@ end
 									r212_91.min = 5
 									r212_91.max = 500
 									CLOSEK(R, 13)
-									R[13] = R[118][153] -- K[153] = 20
+									R[13] = R[118][153]  
 									r212_91.default = R[13]
 									r212_91.suffix = "px"
 									R[4].crosshair_length = R[3](R[211], r212_91)
@@ -129830,7 +130043,7 @@ end
 									r212_91.items = items_x
 									r212_91.seperator = true
 									CLOSEK(R, 13)
-									R[13] = R[118][85] -- K[85] = true
+									R[13] = R[118][85]  
 									r212_91.multi = R[13]
 									CLOSEK(R, 13)
 									R[13] = {}
@@ -129892,7 +130105,7 @@ end
 									items_x.name = "manipulated color"
 									items_x.flag = "indicator_manipulated_color"
 									world_marker = Color3.new
-									items_x.color = world_marker(1, 1, R[118][68]) -- K[68] = 1
+									items_x.color = world_marker(1, 1, R[118][68])  
 									items_x.no_alpha = true
 									CLOSEK(R, 13)
 									R[13] = function(...)
@@ -129933,7 +130146,7 @@ end
 									items_x.name = "ragebot status color"
 									items_x.flag = "indicator_ragebot_status_color"
 									world_marker = Color3.new
-									items_x.color = world_marker(R[118][68], 1, 1) -- K[68] = 1
+									items_x.color = world_marker(R[118][68], 1, 1)  
 									items_x.no_alpha = true
 									CLOSEK(R, 13)
 									R[13] = function(...)
@@ -130027,12 +130240,12 @@ end
 											R[13] = R[57][1]
 											r12_95.name = R[13]
 											CLOSEK(R, 13)
-											R[13] = R[118][40] -- K[40] = 2
+											R[13] = R[118][40]  
 											CLOSEK(R, 13)
 											R[13] = R[57][R[13]]
 											r12_95.flag = R[13]
 											indicator_ammo = Color3.new
-											r12_95.color = indicator_ammo(1, 1, R[118][68]) -- K[68] = 1
+											r12_95.color = indicator_ammo(1, 1, R[118][68])  
 											r12_95.no_alpha = true
 											local c1537 = R[57]
 											CLOSEK(R, 13)
@@ -130083,12 +130296,12 @@ end
 									r212_91.name = "offset x"
 									r212_91.flag = "indicator_offset_x"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									CLOSEK(R, 13)
 									R[13] = -R[13]
 									r212_91.min = R[13]
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.max = R[13]
 									r212_91.decimal = 5
 									r212_91.default = 0
@@ -130101,7 +130314,7 @@ end
 									r212_91.name = "offset y"
 									r212_91.flag = "indicator_offset_y"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									CLOSEK(R, 13)
 									R[13] = -R[13]
 									r212_91.min = R[13]
@@ -130117,7 +130330,7 @@ end
 									r212_91.name = "font"
 									r212_91.flag = "indicator_font"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.width = R[13]
 									CLOSEK(R, 13)
 									R[13] = ESP_FONT_LIST
@@ -130161,7 +130374,7 @@ end
 									table.move({ R[13], R[14] }, 1, 2, 1, items_x)
 									r212_91.items = items_x
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.seperator = R[13]
 									r212_91.multi = true
 									CLOSEK(R, 13)
@@ -130201,7 +130414,7 @@ end
 									items_x = {}
 									items_x.flag = "hitmarker_color"
 									world_marker = Color3.fromRGB
-									items_x.color = world_marker(R[118][56], R[118][56], 255) -- K[56] = 255
+									items_x.color = world_marker(R[118][56], R[118][56], 255)  
 									CLOSEK(R, 13)
 									R[13] = function(...)
 										Config.HitMarker.Color = (...)
@@ -130225,7 +130438,7 @@ end
 									r212_91.items = items_x
 									r212_91.seperator = false
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.multi = R[13]
 									r212_91.default = "Cross"
 									R[4].hitmarker_style = R[3](R[211], r212_91)
@@ -130258,7 +130471,7 @@ end
 									r212_91.name = "gap"
 									r212_91.flag = "hitmarker_gap"
 									CLOSEK(R, 13)
-									R[13] = R[118][1] -- K[1] = 0
+									R[13] = R[118][1]  
 									r212_91.min = R[13]
 									r212_91.max = 30
 									r212_91.default = 3
@@ -130284,7 +130497,7 @@ end
 									r212_91.flag = "hitmarker_fade"
 									r212_91.default = true
 									CLOSEK(R, 13)
-									R[13] = R[118][85] -- K[85] = true
+									R[13] = R[118][85]  
 									r212_91.seperator = R[13]
 									R[4].hitmarker_fade = R[3](R[211], r212_91)
 									R[3] = getgenv().CONFIG_EXCLUDED
@@ -130308,10 +130521,10 @@ end
 									items_x = {}
 									items_x.flag = "world_marker_color"
 									CLOSEK(R, 13)
-									R[13] = R[118][85] -- K[85] = true
+									R[13] = R[118][85]  
 									items_x.no_alpha = R[13]
 									world_marker = Color3.new
-									items_x.color = world_marker(1, 1, R[118][68]) -- K[68] = 1
+									items_x.color = world_marker(1, 1, R[118][68])  
 									CLOSEK(R, 13)
 									R[13] = function(...)
 										Config.WorldMarker.Color = (...)
@@ -130325,7 +130538,7 @@ end
 									r212_91.name = "marker preset"
 									r212_91.flag = "world_marker_preset"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.width = R[13]
 									items_y = {}
 									R[35] = "None"
@@ -130338,7 +130551,7 @@ end
 									r212_91.items = items_y
 									r212_91.seperator = false
 									CLOSEK(R, 13)
-									R[13] = R[118][13] -- K[13] = false
+									R[13] = R[118][13]  
 									r212_91.multi = R[13]
 									r212_91.default = "None"
 									CLOSEK(R, 13)
@@ -130376,10 +130589,10 @@ end
 									r212_91.name = "marker thickness"
 									r212_91.flag = "world_marker_thickness"
 									CLOSEK(R, 13)
-									R[13] = R[118][68] -- K[68] = 1
+									R[13] = R[118][68]  
 									r212_91.min = R[13]
 									CLOSEK(R, 13)
-									R[13] = R[118][11] -- K[11] = 25
+									R[13] = R[118][11]  
 									r212_91.max = R[13]
 									r212_91.default = 3
 									r212_91.suffix = "%"
@@ -130393,7 +130606,7 @@ end
 									r212_91.min = 100
 									r212_91.max = 300
 									CLOSEK(R, 13)
-									R[13] = R[118][143] -- K[143] = 150
+									R[13] = R[118][143]  
 									r212_91.default = R[13]
 									r212_91.suffix = "%"
 									R[4].world_marker_growth = R[3](R[211], r212_91)
@@ -130405,10 +130618,10 @@ end
 									r212_91.flag = "world_marker_duration"
 									r212_91.min = 0.1
 									CLOSEK(R, 13)
-									R[13] = R[118][187] -- K[187] = 3
+									R[13] = R[118][187]  
 									r212_91.max = R[13]
 									CLOSEK(R, 13)
-									R[13] = R[118][36] -- K[36] = 0.10000000000000001
+									R[13] = R[118][36]  
 									r212_91.decimal = R[13]
 									r212_91.default = 0.6
 									r212_91.suffix = "s"
@@ -130432,7 +130645,7 @@ end
 									r212_91.name = "offset x"
 									r212_91.flag = "target_ui_position_x"
 									CLOSEK(R, 13)
-									R[13] = R[118][1] -- K[1] = 0
+									R[13] = R[118][1]  
 									r212_91.min = R[13]
 									r212_91.max = 100
 									r212_91.default = 50
@@ -130495,7 +130708,7 @@ end
 									items_x.name = "tracer customization"
 									items_x.flag = "target_tracer_customization"
 									world_marker = Color3.new
-									items_x.color = world_marker(1, 1, R[118][68]) -- K[68] = 1
+									items_x.color = world_marker(1, 1, R[118][68])  
 									CLOSEK(R, 13)
 									R[13] = function(...)
 										Config.Target.Tracer = (...)
@@ -130535,9 +130748,9 @@ end
 									items_x.name = "fill customization"
 									items_x.flag = "target_highlight_fill"
 									world_marker = Color3.new
-									items_x.color = world_marker(R[118][68], R[118][68], 1) -- K[68] = 1
+									items_x.color = world_marker(R[118][68], R[118][68], 1)  
 									CLOSEK(R, 13)
-									R[13] = R[118][172] -- K[172] = 0.5
+									R[13] = R[118][172]  
 									items_x.alpha = R[13]
 									CLOSEK(R, 13)
 									R[13] = function(...)
@@ -130553,7 +130766,7 @@ end
 									r212_91.name = "culling mode"
 									r212_91.flag = "target_highlight_type"
 									CLOSEK(R, 13)
-									R[13] = R[118][31] -- K[31] = 100
+									R[13] = R[118][31]  
 									r212_91.width = R[13]
 									CLOSEK(R, 12)
 									items_x = {}
@@ -130660,7 +130873,7 @@ end
 									r212_91.items = R[13]
 									r212_91.seperator = false
 									CLOSEK(R, 13)
-									R[13] = R[118][85] -- K[85] = true
+									R[13] = R[118][85]  
 									r212_91.multi = R[13]
 									CLOSEK(R, 13)
 									R[13] = {}
@@ -130678,7 +130891,7 @@ end
 									CLOSEK(R, 12)
 									items_x = {}
 									CLOSEK(R, 13)
-									R[13] = R[118][91] -- K[91] = "ForceField"
+									R[13] = R[118][91]  
 									CLOSEK(R, 14)
 									R[14] = "Neon"
 									table.move({ R[13], R[14] }, 1, 2, 1, items_x)
@@ -130915,7 +131128,7 @@ end
 											local r3
 											r3, r4 = fn_value(is_alive, entity)
 											if r3 then
-												r3 = r4 == c1021[6][c1021[5]][85] -- K[85] = true
+												r3 = r4 == c1021[6][c1021[5]][85]  
 											else
 											end
 											do return r3 end
@@ -131079,7 +131292,7 @@ end
 														end
 														error("junk path: self-loop at block 148 (Luraph trap or unlifted path)")
 													until true
-													set_identity(c1023[6][c1023[5]][118]) -- K[118] = 8
+													set_identity(c1023[6][c1023[5]][118])  
 													local fn_value_e = pairs
 													local objects = r2_2.Objects
 													if not objects then
@@ -131096,7 +131309,7 @@ end
 													object_added:Connect(zombie_registry_add)
 													local object_removed = r2_2.ObjectRemoved
 													object_removed:Connect(zombie_registry_remove)
-												end -- K[193] = "table"
+												end  
 											end
 											do return end
 										end)
@@ -131109,7 +131322,7 @@ end
 										R[6] = setmetatable
 										R[4] = {}
 										R[5] = {}
-										R[5].__mode = R[118][178] -- K[178] = "k"
+										R[5].__mode = R[118][178]  
 										enemy_watched = R[6](R[4], R[5])
 										ENEMY_DIRTY_GAP = 0.008
 										enemy_mark_dirty = NATIVE[16133]({})
@@ -131170,11 +131383,11 @@ end
 									AIMLOCK_WALL_RETRY = 0.1
 									R[3] = {}
 									R[3].params = math_floor_precision_b
-									world_marker = R[118][13] -- K[13] = false
+									world_marker = R[118][13]  
 									R[3].env = world_marker
 									R[3].tag = math_floor_precision_b
 									R[3].dirty = true
-									world_marker = R[118][1] -- K[1] = 0
+									world_marker = R[118][1]  
 									R[3].at = world_marker
 									R[3].added = math_floor_precision_b
 									R[3].removed = math_floor_precision_b
@@ -131205,7 +131418,7 @@ end
 									world_marker = NATIVE[10389]({})
 									FOV1MainTarget.get_target = world_marker
 									viewmodel_is_local = NATIVE[6896]({})
-									-- [sleepy] was an unlifted junk path (block 23626): the original is `client_item and client_item._Shake`
+									 
 									local shake = client_item and client_item._Shake
 									R[4] = type(shake)
 									if R[4] == "function" then
@@ -131229,7 +131442,7 @@ end
 										R[6] = setmetatable
 										R[4] = {}
 										local hit = {}
-										hit.__mode = R[118][178] -- K[178] = "k"
+										hit.__mode = R[118][178]  
 										R[3] = R[6](R[4], hit)
 										damage_label = function(...)
 											local textLabel = (...):FindFirstChildWhichIsA("TextLabel", true)
@@ -131273,11 +131486,11 @@ end
 										combat_events = R[3]
 										hit_pack_registry = {}
 										hit_pack_cycle = 0
-										hit_pack_spiral = R[118][1] -- K[1] = 0
+										hit_pack_spiral = R[118][1]  
 										R[6] = setmetatable
 										R[4] = {}
 										hit = {}
-										hit.__mode = R[118][178] -- K[178] = "k"
+										hit.__mode = R[118][178]  
 										hit_pack_stacks = R[6](R[4], hit)
 										R[6] = setmetatable
 										R[4] = {}
@@ -131285,7 +131498,7 @@ end
 										hit.__mode = "k"
 										hit_pack_clones = R[6](R[4], hit)
 										local hit_pack_clone_parts = {}
-										R[26] = R[118][32] -- K[32] = "LeftLowerArm"
+										R[26] = R[118][32]  
 										R[24] = "HumanoidRootPart"
 										R[25] = "RightHand"
 										R[27] = "RightLowerArm"
@@ -131327,12 +131540,12 @@ end
 										hit = 102
 										hit_pack_original_colors.Head = R[7](255, hit, 102)
 										R[7] = Color3.fromRGB
-										R[6] = R[118][1] -- K[1] = 0
+										R[6] = R[118][1]  
 										hit = 150
 										hit_pack_original_colors.UpperTorso = R[7](255, hit, R[6])
 										R[7] = Color3.fromRGB
-										R[4] = R[118][56] -- K[56] = 255
-										hit = R[118][143] -- K[143] = 150
+										R[4] = R[118][56]  
+										hit = R[118][143]  
 										hit_pack_original_colors.LowerTorso = R[7](R[4], hit, 0)
 										HIT_PACK_ORIGINAL_COLORS = hit_pack_original_colors
 										local c797 = CELL(R, 118)
@@ -131346,9 +131559,9 @@ end
 													do return r5 end
 												end
 											end
-											local color3 = Color3.new(1, 1, c797[6][c797[5]][68]) -- K[68] = 1
+											local color3 = Color3.new(1, 1, c797[6][c797[5]][68])  
 											do
-												return color3 -- [fix 11-07] (was a junk error) no colour set -> default white
+												return color3  
 											end
 										end
 										local c798 = CELL(R, 118)
@@ -131367,7 +131580,7 @@ end
 											table.move({ r6_4 }, 1, 1, 1, vj_1)
 											local r5 = fn_value_b(unpack(vj_1, 1, vj_1.n))
 											local fn_value_d = ColorSequenceKeypoint.new
-											local r7_4 = c798[6][c798[5]][172] -- K[172] = 0.5
+											local r7_4 = c798[6][c798[5]][172]  
 											local fn_value_e = hit_pack_color
 											local r8_2 = table.pack(fn_value_e(2))
 											vj_1 = r8_2
@@ -131404,7 +131617,7 @@ end
 											part.Name = "\000"
 											part.Anchored = true
 											part.CanCollide = false
-											part.CanTouch = c800[6][c800[5]][13] -- K[13] = false
+											part.CanTouch = c800[6][c800[5]][13]  
 											part.CanQuery = false
 											part.CastShadow = false
 											part.Transparency = 1
@@ -131428,10 +131641,10 @@ end
 													weldConstraint.Part1 = part1
 													weldConstraint.Parent = part
 												else
-													part.Anchored = c802[6][c802[5]][85] -- K[85] = true
+													part.Anchored = c802[6][c802[5]][85]  
 												end
 											else
-												part.Anchored = c802[6][c802[5]][85] -- K[85] = true
+												part.Anchored = c802[6][c802[5]][85]  
 											end
 											part.Parent = workspace
 										end
@@ -131454,11 +131667,11 @@ end
 											local R_1 = {}
 											local r2_3 = ...
 											if hit_pack_setting(c803[6][c803[5]][64]) then
-												hit_pack_cycle = hit_pack_cycle % c803[6][c803[5]][187] + c803[6][c803[5]][68] -- K[68] = 1; K[187] = 3
+												hit_pack_cycle = hit_pack_cycle % c803[6][c803[5]][187] + c803[6][c803[5]][68]  
 												local fn_value = hit_pack_color
 												local hit_pack_cycle_ref = hit_pack_cycle
 												do return fn_value(hit_pack_cycle_ref) end
-											end -- K[64] = "cycle colors for text"
+											end  
 											if hit_pack_setting("original colors | phantom forces") then
 												local r10 = HIT_PACK_ORIGINAL_COLORS[r2_3]
 												if r10 then
@@ -131476,7 +131689,7 @@ end
 												do return fn_value_c(2) end
 											end
 											local fn_value_d = hit_pack_color
-											local r4_2 = c803[6][c803[5]][187] -- K[187] = 3
+											local r4_2 = c803[6][c803[5]][187]  
 											do return fn_value_d(r4_2) end
 										end
 										R[4] = cloneref
@@ -131509,7 +131722,7 @@ end
 											local position_b = part.Position
 											local r3_2 = position_b.Y
 											local r12 = fn_value(offset, r3_2.Offset)
-											local vector2 = Vector2.new(r6 * 75, c804[6][c804[5]][1]) -- K[1] = 0
+											local vector2 = Vector2.new(r6 * 75, c804[6][c804[5]][1])  
 											local r3
 											local r16
 											r3 = r16
@@ -131527,7 +131740,7 @@ end
 													if instance.Parent then
 														vector2 = Vector2.new(vector2.X - vector2.X * 0.93 * r26, vector2.Y + 130 * r26)
 														r12 = r12 + vector2 * r26
-														instance.Position = UDim2.new(c804[6][c804[5]][172], r12.X, c804[6][c804[5]][172], r12.Y) -- K[172] = 0.5
+														instance.Position = UDim2.new(c804[6][c804[5]][172], r12.X, c804[6][c804[5]][172], r12.Y)  
 														instance.TextTransparency = text_transparency
 														instance.TextStrokeTransparency = text_transparency
 														instance.Rotation = c811 * 360 * math.exp(text_transparency)
@@ -131560,12 +131773,12 @@ end
 											if r20_2 then
 												scale = 0.75
 											else
-												scale = c812[6][c812[5]][1] -- K[1] = 0
+												scale = c812[6][c812[5]][1]  
 											end
 											ui_scale.Scale = scale
 											ui_scale.Parent = R_1[2]
 											if not (hit_pack_setting("cycle colors for text")) then
-												hit_pack_cycle = c812[6][c812[5]][1] -- K[1] = 0
+												hit_pack_cycle = c812[6][c812[5]][1]  
 											end
 											local r6 = #r17
 											local r31
@@ -131585,18 +131798,18 @@ end
 													frame.Size = UDim2.fromScale(0, 0)
 													frame.AnchorPoint = Vector2.new(0.5, 1)
 													frame.BackgroundTransparency = 1
-													frame.Position = UDim2.fromScale(0.5, c812[6][c812[5]][172]) -- K[172] = 0.5
-													text_label.AnchorPoint = Vector2.new(c812[6][c812[5]][172], 0.5) -- K[172] = 0.5
+													frame.Position = UDim2.fromScale(0.5, c812[6][c812[5]][172])  
+													text_label.AnchorPoint = Vector2.new(c812[6][c812[5]][172], 0.5)  
 													text_label.AutomaticSize = Enum.AutomaticSize.XY
 													text_label.BackgroundTransparency = 1
-													text_label.BorderSizePixel = c812[6][c812[5]][1] -- K[1] = 0
-													text_label.Position = UDim2.fromScale(c812[6][c812[5]][172], 0.5) -- K[172] = 0.5
+													text_label.BorderSizePixel = c812[6][c812[5]][1]  
+													text_label.Position = UDim2.fromScale(c812[6][c812[5]][172], 0.5)  
 													text_label.Font = Enum.Font.LuckiestGuy
 													text_label.TextSize = 40
 													text_label.TextStrokeTransparency = 0
 													text_label.TextColor3 = hit_pack_color(hit_pack_cycle)
 													text_label.Text = text
-													text_label.Rotation = math.random(-c812[6][c812[5]][40], c812[6][c812[5]][40]) -- K[40] = 2
+													text_label.Rotation = math.random(-c812[6][c812[5]][40], c812[6][c812[5]][40])  
 													text_label.Parent = frame
 													local r3_14 = c813:GetTextSize(text, 40, Enum.Font.LuckiestGuy, c814).X
 													if r13 then
@@ -131625,7 +131838,7 @@ end
 											R_1[2] = task.wait
 											local r3 = math.random() * 0.5 + 0.7
 											R_1[2](r3)
-											-- [fix 11-07] RECONSTRUCTED (was a junk error): fade the letters out, then remove the billboard (they never disappeared)
+											 
 											for _, label in ipairs(r15) do
 												pcall(function()
 													tween_service:Create(label, TweenInfo.new(0.3), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
@@ -131652,9 +131865,9 @@ end
 												local r16 = hit_pack_stacks[r12]
 												if r16 then
 													if r15 then
-														local instance_b = r16[c817[6][c817[5]][187]] -- K[187] = 3
+														local instance_b = r16[c817[6][c817[5]][187]]  
 														instance_b:Destroy()
-														r19 = r19 + r16[c817[6][c817[5]][68]] -- K[68] = 1
+														r19 = r19 + r16[c817[6][c817[5]][68]]  
 														pcall(task.cancel, r16[2])
 													end
 												end
@@ -131665,10 +131878,10 @@ end
 													do
 														local loop_exit_1
 														repeat
-															r13 = hit_pack_anchor(instance.Position + Vector3.new(c817[6][c817[5]][1], 1.75, 0)) -- K[1] = 0
+															r13 = hit_pack_anchor(instance.Position + Vector3.new(c817[6][c817[5]][1], 1.75, 0))  
 															if r15 then
 																if r16 then
-																	r7 = r16[c817[6][c817[5]][38]] -- K[38] = 4
+																	r7 = r16[c817[6][c817[5]][38]]  
 																	if r7 then
 																		spawn = task.spawn
 																		break
@@ -131711,7 +131924,7 @@ end
 											hit_pack_billboard((hit_pack_anchor(((...).Position + ((Random.new():NextUnitVector()) * 3)))), 250)
 											local canvasGroup = Instance.new("CanvasGroup")
 											math.random(0, 360)
-											canvasGroup.Size = UDim2.fromScale(1, c819[6][c819[5]][68]) -- K[68] = 1
+											canvasGroup.Size = UDim2.fromScale(1, c819[6][c819[5]][68])  
 											canvasGroup.AnchorPoint = Vector2.new(0.5, 0.5)
 											do return "ipairs" end
 										end
@@ -131719,11 +131932,11 @@ end
 										local c820 = CELL(R, 118)
 										hit = function(...)
 											local explosion = Instance.new("Explosion")
-											explosion.BlastRadius = c820[6][c820[5]][1] -- K[1] = 0
-											explosion.BlastPressure = c820[6][c820[5]][1] -- K[1] = 0
+											explosion.BlastRadius = c820[6][c820[5]][1]  
+											explosion.BlastPressure = c820[6][c820[5]][1]  
 											explosion.DestroyJointRadiusPercent = 0
 											explosion.Position = ((...).Position)
-											explosion.Parent = workspace -- [fix 11-07] (was a junk error) show it (no pressure / no joint damage)
+											explosion.Parent = workspace  
 										end
 										hit_pack_registry.explosion = hit
 										R[3] = Instance.new
@@ -131773,15 +131986,15 @@ end
 										R[4] = NumberRange.new(0)
 										R[13].RotSpeed = R[4]
 										R[13].Enabled = false
-										R[4] = R[118][40] -- K[40] = 2
+										R[4] = R[118][40]  
 										R[13].Rate = R[4]
 										R[4] = NumberRange.new(0.25)
 										R[13].Lifetime = R[4]
-										R[4] = NumberRange.new(R[118][36]) -- K[36] = 0.10000000000000001
+										R[4] = NumberRange.new(R[118][36])  
 										R[13].Speed = R[4]
-										R[4] = NumberSequence.new(R[118][1]) -- K[1] = 0
+										R[4] = NumberSequence.new(R[118][1])  
 										R[13].Squash = R[4]
-										R[4] = R[118][68] -- K[68] = 1
+										R[4] = R[118][68]  
 										R[13].ZOffset = R[4]
 										R[13].Texture = "rbxassetid://2916153928"
 										R[13].Orientation = R[66]
@@ -131804,8 +132017,8 @@ end
 											local clone = instance_m:Clone()
 											local color = hit_pack_sequence()
 											part.Name = "\000"
-											part.CanCollide = c844[6][c844[5]][13] -- K[13] = false
-											part.CanTouch = c844[6][c844[5]][13] -- K[13] = false
+											part.CanCollide = c844[6][c844[5]][13]  
+											part.CanTouch = c844[6][c844[5]][13]  
 											part.CanQuery = false
 											part.CastShadow = false
 											part.Transparency = 1
@@ -131850,10 +132063,10 @@ end
 														end
 														do
 															hit_pack_clones[parent] = true
-															-- [fix 11-08 D_tracers_sounds_hud] RECONSTRUCTED from the n2 lift (build 0024) of the same clone effect. The 11-07 guess
-															-- ignored "preferred material" (hit_effects_material) and "remove accessories from clone": the R15 body parts
-															-- (HIT_PACK_CLONE_PARTS, PrimaryPart skipped) get VM_CHAMS_MATERIAL[hit_effects_material] (default ForceField), visible
-															-- accessory Handles get ForceField unless "remove accessories from clone" is picked; hold 1 s, fade out over 0.5 s, destroy
+															 
+															 
+															 
+															 
 															local cloneParent = parent
 															task.delay(0.15, function()
 																hit_pack_clones[cloneParent] = nil
@@ -131911,7 +132124,7 @@ end
 																end
 															end
 															if #items == 0 then
-																-- not an R15 rig (no HIT_PACK_CLONE_PARTS names): every visible body part instead
+																 
 																for _, instance in ipairs(cloneParent:GetChildren()) do
 																	if instance:IsA("BasePart") and instance ~= primaryPart and instance.Name ~= "HumanoidRootPart" and instance.Transparency < 1 then
 																		addClone(instance, material)
@@ -131957,12 +132170,12 @@ end
 												r16 = 35
 											end
 											local r17 = hit_pack_text(r32_4)
-											parent_b.ExtentsOffset = Vector3.new(c848[6][c848[5]][1], 0.5, 0) -- K[1] = 0
+											parent_b.ExtentsOffset = Vector3.new(c848[6][c848[5]][1], 0.5, 0)  
 											local c850 = r16
 											local fn_value = function(...)
 												local arg3, name, arg4, arg5, text_color3
 												name, text_color3, arg3, arg4, arg5 = ...
-												-- [fix 11-07] RECONSTRUCTED (was a junk error): damage text label (font / size / text / billboard from the caller)
+												 
 												local label = Instance.new("TextLabel")
 												label.Name = name
 												label.BackgroundTransparency = 1
@@ -131983,7 +132196,7 @@ end
 											end
 											local parent_c = fn_value("TextDamageShadow", Color3.fromRGB(67, 67, 67), 1, 45152729, 1)
 											local ui_stroke = Instance.new("UIStroke")
-											local r10 = fn_value("TextDamage", hit_pack_phantom_color(part.Name), 2, 45152729, c848[6][c848[5]][1]) -- K[1] = 0
+											local r10 = fn_value("TextDamage", hit_pack_phantom_color(part.Name), 2, 45152729, c848[6][c848[5]][1])  
 											ui_stroke.Thickness = 2
 											ui_stroke.Color = Color3.fromRGB(52, 52, 52)
 											ui_stroke.Parent = parent_c
@@ -131991,19 +132204,19 @@ end
 											local r4_4 = 2.399963229728653 * hit_pack_spiral
 											local u_dim2 = UDim2.new(0.5, 32 * math.cos(r4_4), 0.5, -48 * math.sin(r4_4) - 90)
 											hit_pack_spiral = hit_pack_spiral + 1
-											r10:TweenPosition(u_dim2, Enum.EasingDirection.Out, Enum.EasingStyle.Quint, c848[6][c848[5]][68], c848[6][c848[5]][85]) -- K[85] = true; K[68] = 1
+											r10:TweenPosition(u_dim2, Enum.EasingDirection.Out, Enum.EasingStyle.Quint, c848[6][c848[5]][68], c848[6][c848[5]][85])  
 											parent_c:TweenPosition(u_dim2 + UDim2.fromOffset(1, 1), Enum.EasingDirection.Out, Enum.EasingStyle.Quint, 1, true)
 											local delay = task.delay
 											delay(1, function(...)
 												local number = 1
-												local number2 = c848[6][c848[5]][137] + 0 -- K[137] = 10
-												local number3 = (c848[6][c848[5]][68] - number) + number -- K[68] = 1
+												local number2 = c848[6][c848[5]][137] + 0  
+												local number3 = (c848[6][c848[5]][68] - number) + number  
 												if number3 <= number2 then
 													while true do
 														local number4 = number3
 														r10.TextTransparency = (number4 / 10)
 														parent_c.TextTransparency = (number4 / 10)
-														ui_stroke.Transparency = (number4 / c848[6][c848[5]][137]) -- K[137] = 10
+														ui_stroke.Transparency = (number4 / c848[6][c848[5]][137])  
 														task.wait(0.016666666666666666)
 														number3 = number3 + number
 														if not (number3 <= number2) then
@@ -132027,11 +132240,11 @@ end
 													if not instance:FindFirstChild(c859) then
 														do return end
 													end
-													-- [fix 11-08 D_tracers_sounds_hud] RECONSTRUCTED from the n2 lift (build 0024) of the same factory (was a stub that only
-													-- returned): the template part from the Rivals ESP Library's "particles" folder (getgenv().SleepyHitParticles, set by the
-													-- ESP library this build loads) is cloned, made invisible, mounted on the hit part with hit_pack_mount ("weld to player"),
-													-- MainEmitter/Charged get the hit pack colours, every emitter bursts once (EmitCount attribute, else Rate / 4 clamped 1..60)
-													-- after its EmitDelay attribute, and the clone is destroyed after the last particle has died
+													 
+													 
+													 
+													 
+													 
 													local hitPart = ...
 													local template = instance:FindFirstChild(c859)
 													if typeof(hitPart) ~= "Instance" or not template:IsA("BasePart") then
@@ -132143,7 +132356,7 @@ end
 												if not (r115 < 6455) then
 													do return end
 												end
-												-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+												 
 												do return end
 											end
 											local hit_effects_selected = flags_b_ref_203.hit_effects_selected
@@ -132197,7 +132410,7 @@ end
 										hit_b = 14
 										TARGET_HUD_MAIN = R[7](14, hit_b, 16)
 										R[7] = Color3.fromRGB
-										R[4] = R[118][11] -- K[11] = 25
+										R[4] = R[118][11]  
 										hit_b = 25
 										TARGET_HUD_ELEMENT = R[7](R[4], hit_b, 29)
 										R[7] = Color3.fromRGB
@@ -132290,7 +132503,7 @@ end
 											local fn_value_b = target_hud_new
 											local instance = {}
 											instance.SortOrder = Enum.SortOrder.LayoutOrder
-											instance.Padding = UDim.new(c1130[6][c1130[5]][1], 4) -- K[1] = 0
+											instance.Padding = UDim.new(c1130[6][c1130[5]][1], 4)  
 											instance.Parent = parent_b
 											fn_value_b("UIListLayout", instance)
 											local fn_value_c = target_hud_new
@@ -132305,7 +132518,7 @@ end
 											local label = {}
 											label.BackgroundTransparency = 1
 											label.BorderSizePixel = 0
-											label.Size = UDim2.fromScale(1, c1130[6][c1130[5]][68]) -- K[68] = 1
+											label.Size = UDim2.fromScale(1, c1130[6][c1130[5]][68])  
 											label.Font = Enum.Font.RobotoMono
 											label.Text = text
 											label.TextColor3 = TARGET_HUD_MUTED
@@ -132317,7 +132530,7 @@ end
 											local fn_value_e = target_hud_new
 											local label_b = {}
 											label_b.BackgroundTransparency = 1
-											label_b.BorderSizePixel = c1130[6][c1130[5]][1] -- K[1] = 0
+											label_b.BorderSizePixel = c1130[6][c1130[5]][1]  
 											label_b.Size = UDim2.fromScale(1, 1)
 											label_b.Font = Enum.Font.RobotoMono
 											label_b.Text = ""
@@ -132339,7 +132552,7 @@ end
 											local frame_b = {}
 											frame_b.BackgroundColor3 = background_color3
 											frame_b.BorderSizePixel = 0
-											frame_b.Size = UDim2.new(0, c1130[6][c1130[5]][1], 0, 2) -- K[1] = 0
+											frame_b.Size = UDim2.new(0, c1130[6][c1130[5]][1], 0, 2)  
 											frame_b.ZIndex = 2
 											frame_b.Parent = parent_d
 											local fill = fn_value_g("Frame", frame_b)
@@ -132350,7 +132563,7 @@ end
 										end
 										local c1132 = CELL(R, 118)
 										target_hud_set_bar = function(...)
-											-- [fix 11-07] RECONSTRUCTED (body never decrypted live, was a junk error): bar text + fill width
+											 
 											local bar, value, max, fmt, ratio = ...
 											set_identity(8)
 											if type(bar) ~= "table" then
@@ -132400,10 +132613,10 @@ end
 												local value_b_ref = value_b
 												local fn_value_c = target_hud_new
 												local part = {}
-												part.BackgroundTransparency = c1133[6][c1133[5]][68] -- K[68] = 1
+												part.BackgroundTransparency = c1133[6][c1133[5]][68]  
 												part.BorderSizePixel = 0
 												part.AutomaticSize = Enum.AutomaticSize.X
-												part.Size = UDim2.new(c1133[6][c1133[5]][1], 0, 1, c1133[6][c1133[5]][1]) -- K[1] = 0
+												part.Size = UDim2.new(c1133[6][c1133[5]][1], 0, 1, c1133[6][c1133[5]][1])  
 												part.LayoutOrder = layout_order
 												part.Parent = target_hud.stats
 												local parent = fn_value_c("Frame", part)
@@ -132419,9 +132632,9 @@ end
 												label.BackgroundTransparency = 1
 												label.BorderSizePixel = 0
 												label.AutomaticSize = Enum.AutomaticSize.X
-												label.Size = UDim2.new(0, c1133[6][c1133[5]][1], 1, 0) -- K[1] = 0
+												label.Size = UDim2.new(0, c1133[6][c1133[5]][1], 1, 0)  
 												label.Font = Enum.Font.SourceSans
-												label.Text = value_b_ref[c1133[6][c1133[5]][68]] -- K[68] = 1
+												label.Text = value_b_ref[c1133[6][c1133[5]][68]]  
 												label.TextColor3 = TARGET_HUD_MUTED
 												label.TextSize = 14
 												label.TextXAlignment = Enum.TextXAlignment.Left
@@ -132434,7 +132647,7 @@ end
 												label_b.BackgroundTransparency = 1
 												label_b.BorderSizePixel = 0
 												label_b.AutomaticSize = Enum.AutomaticSize.X
-												label_b.Size = UDim2.new(c1133[6][c1133[5]][1], 0, 1, 0) -- K[1] = 0
+												label_b.Size = UDim2.new(c1133[6][c1133[5]][1], 0, 1, 0)  
 												label_b.Font = Enum.Font.SourceSans
 												label_b.Text = tostring(value_b_ref[2])
 												label_b.TextColor3 = text_color3_b
@@ -132470,7 +132683,7 @@ end
 												if value3 then
 													value2.image.Image = value3.image
 													value2.image.Size = UDim2.fromScale((number2 * 1.5), (number2 * 1.5))
-													value2.image.ImageColor3 = Color3.new(1, 1, c1136[6][c1136[5]][68]) -- K[68] = 1
+													value2.image.ImageColor3 = Color3.new(1, 1, c1136[6][c1136[5]][68])  
 													stroke = value2.stroke
 													equipped = value3.equipped
 													if equipped then
@@ -132503,7 +132716,7 @@ end
 											local frame = {}
 											frame.BackgroundColor3 = TARGET_HUD_ELEMENT
 											frame.BorderSizePixel = 0
-											frame.Size = UDim2.fromOffset(60, c1138[6][c1138[5]][65]) -- K[65] = 60
+											frame.Size = UDim2.fromOffset(60, c1138[6][c1138[5]][65])  
 											frame.ZIndex = 5
 											frame.Parent = parent
 											local parent_b = fn_value("Frame", frame)
@@ -132520,10 +132733,10 @@ end
 											local stroke = fn_value_c("UIStroke", instance_b)
 											local fn_value_d = target_hud_new
 											local part = {}
-											part.BackgroundTransparency = c1138[6][c1138[5]][68] -- K[68] = 1
-											part.BorderSizePixel = c1138[6][c1138[5]][1] -- K[1] = 0
+											part.BackgroundTransparency = c1138[6][c1138[5]][68]  
+											part.BorderSizePixel = c1138[6][c1138[5]][1]  
 											part.AnchorPoint = Vector2.new(0.5, 0.5)
-											part.Position = UDim2.fromScale(c1138[6][c1138[5]][172], 0.5) -- K[172] = 0.5
+											part.Position = UDim2.fromScale(c1138[6][c1138[5]][172], 0.5)  
 											part.Size = UDim2.fromScale(0.75, 0.75)
 											part.ScaleType = Enum.ScaleType.Fit
 											part.Image = ""
@@ -132554,7 +132767,7 @@ end
 											local fn_value_b = target_hud_new
 											local instance = {}
 											instance.SortOrder = Enum.SortOrder.LayoutOrder
-											-- [fix 11-07] RECONSTRUCTED rest of the target HUD column: list layout for the 2 item slots, return the frame; was an endless loop (froze on target HUD)
+											 
 											instance.FillDirection = Enum.FillDirection.Vertical
 											instance.HorizontalAlignment = Enum.HorizontalAlignment.Center
 											instance.VerticalAlignment = Enum.VerticalAlignment.Center
@@ -132667,19 +132880,19 @@ end
 												sort_order.BackgroundTransparency = 1
 												sort_order.BorderSizePixel = 0
 												from_scale_b = Vector2.new
-												parent_b = c1140[6][c1140[5]][172] -- K[172] = 0.5
-												anchor_point = c1140[6][c1140[5]][1] -- K[1] = 0
+												parent_b = c1140[6][c1140[5]][172]  
+												anchor_point = c1140[6][c1140[5]][1]  
 												background_color3 = from_scale_b
 												background_color3 = background_color3(parent_b, anchor_point)
 												sort_order.AnchorPoint = background_color3
 												from_scale_b = UDim2.fromScale
-												parent_b = c1140[6][c1140[5]][172] -- K[172] = 0.5
+												parent_b = c1140[6][c1140[5]][172]  
 												anchor_point = 0
 												background_color3 = from_scale_b
 												background_color3 = background_color3(parent_b, anchor_point)
 												sort_order.Position = background_color3
 												background_color3 = UDim2.new
-												local part = c1140[6][c1140[5]][68] -- K[68] = 1
+												local part = c1140[6][c1140[5]][68]  
 												instance_b = 1
 												instance = -150
 												local part_b = 0
@@ -132715,7 +132928,7 @@ end
 												part.BackgroundTransparency = 1
 												part.BorderSizePixel = 0
 												from_scale = UDim2.new
-												instance_b = c1140[6][c1140[5]][1] -- K[1] = 0
+												instance_b = c1140[6][c1140[5]][1]  
 												sort_order = 1
 												from_scale_b = -30
 												instance = 26
@@ -132754,7 +132967,7 @@ end
 												from_scale = 1231803756
 												part_b.BorderSizePixel = 0
 												from_scale = UDim2.new
-												instance = c1140[6][c1140[5]][1] -- K[1] = 0
+												instance = c1140[6][c1140[5]][1]  
 												from_scale_b = 1
 												instance_b = 0
 												part = 11
@@ -132784,13 +132997,13 @@ end
 												target_hud_ref_b = target_hud
 												background_color3 = target_hud_new
 												part_b = {}
-												sort_order = c1140[6][c1140[5]][68] -- K[68] = 1
+												sort_order = c1140[6][c1140[5]][68]  
 												part_b.BackgroundTransparency = sort_order
 												part_b.BorderSizePixel = 0
 												from_scale = UDim2.new
 												sort_order = c1140[6][c1140[5]]
 												from_scale_b = sort_order[68]
-												instance = c1140[6][c1140[5]][1] -- K[1] = 0
+												instance = c1140[6][c1140[5]][1]  
 												instance_b = 0
 												part = 9
 												sort_order = from_scale
@@ -132814,7 +133027,7 @@ end
 												anchor_point = anchor_point.LayoutOrder
 												instance_b.SortOrder = anchor_point
 												from_scale = UDim.new
-												from_scale_b = c1140[6][c1140[5]][118] -- K[118] = 8
+												from_scale_b = c1140[6][c1140[5]][118]  
 												sort_order = 0
 												anchor_point = from_scale
 												anchor_point = anchor_point(sort_order, from_scale_b)
@@ -132836,7 +133049,7 @@ end
 												part.Size = anchor_point
 												from_scale = vV_1
 												from_scale = false
-												anchor_point = c1140[6][c1140[5]][40] -- K[40] = 2
+												anchor_point = c1140[6][c1140[5]][40]  
 												part.LayoutOrder = anchor_point
 												part.Parent = parent_b
 												sort_order = "Frame"
@@ -132853,13 +133066,13 @@ end
 												part_b.AnchorPoint = sort_order
 												part_b.BorderSizePixel = 0
 												from_scale = UDim2.fromScale
-												from_scale_b = c1140[6][c1140[5]][172] -- K[172] = 0.5
+												from_scale_b = c1140[6][c1140[5]][172]  
 												instance_b = 0.5
 												sort_order = from_scale
 												sort_order = sort_order(from_scale_b, instance_b)
 												part_b.Position = sort_order
 												from_scale = UDim2.new
-												part = c1140[6][c1140[5]][68] -- K[68] = 1
+												part = c1140[6][c1140[5]][68]  
 												from_scale_b = 1
 												instance_b = 0
 												instance = 0
@@ -132867,7 +133080,7 @@ end
 												sort_order = sort_order(from_scale_b, instance_b, instance, part)
 												part_b.Size = sort_order
 												from_scale = Color3.new
-												from_scale_b = c1140[6][c1140[5]][68] -- K[68] = 1
+												from_scale_b = c1140[6][c1140[5]][68]  
 												instance_b = 1
 												instance = 1
 												sort_order = from_scale
@@ -132885,7 +133098,7 @@ end
 												local fn_value_b = ColorSequence.new
 												sort_order = {}
 												from_scale = ColorSequenceKeypoint.new
-												instance_b = c1140[6][c1140[5]][1] -- K[1] = 0
+												instance_b = c1140[6][c1140[5]][1]  
 												instance = TARGET_HUD_MAIN
 												from_scale_b = from_scale
 												from_scale_b = from_scale_b(instance_b, instance)
@@ -133018,7 +133231,7 @@ end
 											local position = target_hud.holder.Position
 											local config_flags = c1146.config_flags
 											local r8 = {}
-											r8.target_ui_position_x = math.clamp(math.floor(position.X.Scale * 100 + 0.5), 0, c1147[6][c1147[5]][31]) -- K[31] = 100
+											r8.target_ui_position_x = math.clamp(math.floor(position.X.Scale * 100 + 0.5), 0, c1147[6][c1147[5]][31])  
 											r8.target_ui_position_y = math.clamp(math.floor(position.Y.Scale * 100 + 0.5), 0, 100)
 											local fn_value = pairs
 											local r4
@@ -133087,7 +133300,7 @@ end
 												if not (r116 < 8218) then
 													do return "?" end
 												end
-												-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+												 
 												do return end
 											end
 											local fn_value = pcall
@@ -133119,7 +133332,7 @@ end
 											instance, r8_13 = ...
 											local r9_9 = rawget(r8_13, "Data")
 											local kind = type(r9_9)
-											local r3_3 = c1150[6][c1150[5]][193] -- K[193] = "table"
+											local r3_3 = c1150[6][c1150[5]][193]  
 											local r8_12 = not kind
 											local r18
 											local controls
@@ -133187,7 +133400,7 @@ end
 											if not instance:IsDescendantOf(character) then
 												do return end
 											end
-											-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED): count the damage dealt to the HUD target
+											 
 											target_hud.dealt = (tonumber(target_hud.dealt) or 0) + (tonumber(r14) or 0)
 											do return end
 										end
@@ -133217,7 +133430,7 @@ end
 										target_hud_nearest = function(...)
 											local value2, value
 											value, value2 = fn_value_40()
-											-- [fix 11-07] RECONSTRUCTED (was a junk error): nearest living other player root
+											 
 											local character = local_player.Character
 											local root = character and character:FindFirstChild("HumanoidRootPart")
 											if not root then
@@ -133257,7 +133470,7 @@ end
 													if not (r18) then
 														r18 = r13
 													end
-												end -- K[193] = "table"
+												end  
 											else
 												r18 = r13
 											end
@@ -133280,13 +133493,13 @@ end
 											if value then
 												do return value end
 											end
-											-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED): stub whose every field returns the value, cached per type
+											 
 											local stub = setmetatable({}, { __index = function() return arg end })
 											vm_spring_stubs[kind] = stub
 											do return stub end
 										end
 										viewmodel_fps_original = {}
-										viewmodel_fps_touched = R[118][13] -- K[13] = false
+										viewmodel_fps_touched = R[118][13]  
 										apply_viewmodel_fps = NATIVE[7521]({ item_library, flags_b })
 										shake = instance_b:FindFirstChild("Modules")
 										hit_b = ipairs
@@ -133325,7 +133538,7 @@ end
 									R[208], R[209] = pcall(require, shake)
 									if R[208] then
 										R[3] = type(R[209])
-										R[4] = R[118][193] -- K[193] = "table"
+										R[4] = R[118][193]  
 										R[3] = R[3] == R[4]
 										if R[3] then
 											R[3] = type(R[209].Update)
@@ -133397,7 +133610,7 @@ end
 											local vj_1
 											local r18_3 = ...
 											local r7 = weapon_status_handler()
-											local r5 = type(r18_3) == c822[6][c822[5]][193] -- K[193] = "table"
+											local r5 = type(r18_3) == c822[6][c822[5]][193]  
 											if r5 then
 												r5 = rawget(r18_3, "ItemNameText")
 											end
@@ -133415,7 +133628,7 @@ end
 											end
 											if type(r1_15) ~= c822[6][c822[5]][193] then
 												do return end
-											end -- K[193] = "table"
+											end  
 											local r16_3 = rawget(r1_15, "Info")
 											local r3_2 = not kind
 											local status
@@ -133546,7 +133759,7 @@ end
 										COSMETIC_SELECTED = Color3.new(0.133333, 0.34902, 0.0980392)
 										COSMETIC_DEFAULT = Color3.fromRGB(51, 51, 51)
 										COSMETIC_CELL = 88
-										COSMETIC_CELL_MOBILE = R[118][65] -- K[65] = 60
+										COSMETIC_CELL_MOBILE = R[118][65]  
 										COSMETIC_GRID_MOBILE = 100
 										R[3] = Enum.Font
 										COSMETIC_FONT = R[3].RobotoMono
@@ -133576,14 +133789,14 @@ end
 												local notifications = c963.notifications
 												local createNotification = notifications.create_notification
 												local object = {}
-												object.name = c964[6][c964[5]][135] -- K[135] = "sleepy.gg"
+												object.name = c964[6][c964[5]][135]  
 												object.info = info
 												object.lifetime = 3
 												createNotification(notifications, object)
 											end)
 										end
 										cosmetic_ui_module = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: walk path + pcall(require) ended in junk -> clean n2 body
+											 
 											local instance, path = ...
 											if type(path) == "table" then
 												for _, name in ipairs(path) do
@@ -133631,10 +133844,10 @@ end
 												local cosmetic_ui2 = cosmetic_ui
 												local cosmetic_ui_module2 = cosmetic_ui_module
 												local list = {}
-												table.move({ c968[6][c968[5]][66], "WrapController" }, 1, 2, 1, list) -- K[66] = "Controllers"
+												table.move({ c968[6][c968[5]][66], "WrapController" }, 1, 2, 1, list)  
 												local u2_13 = cosmetic_ui_module2(instance_b_ref_c, list)
 												if not (u2_13) then
-													u2_13 = c968[6][c968[5]][13] -- K[13] = false
+													u2_13 = c968[6][c968[5]][13]  
 												end
 												cosmetic_ui2.wraps = u2_13
 											end
@@ -133647,7 +133860,7 @@ end
 										end
 										local item_library_ref_g = item_library
 										cosmetic_ui_skin_image = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: ImageHighResolution-nil branches were UNRESOLVED -> clean n2 logic (skin image, normal image, rbxassetid://0)
+											 
 											local weapon, skin = ...
 											local vms = item_library_ref_g and item_library_ref_g.ViewModels
 											if type(vms) ~= "table" then
@@ -133773,7 +133986,7 @@ end
 												local value_ref = value
 												local fn_value_b = pcall
 												fn_value_b(function(...)
-													value_ref[1][value_ref[c972[6][c972[5]][40]]] = cosmetic_ui_color(value_ref[3]) -- K[40] = 2
+													value_ref[1][value_ref[c972[6][c972[5]][40]]] = cosmetic_ui_color(value_ref[3])  
 												end)
 											end
 											if cosmetic_ui_ref.inverted_box then
@@ -133802,7 +134015,7 @@ end
 											if not cosmetic_ui2.window then
 												do return end
 											end
-											-- [fix 11-07] cosmetic window rescale code missing; was an endless loop
+											 
 											do return end
 										end
 										vC = R[1]
@@ -133851,7 +134064,7 @@ end
 											frame.Text = ""
 											frame.PlaceholderText = placeholder_text
 											frame.PlaceholderColor3 = cosmetic_ui_color("muted")
-											frame.ClearTextOnFocus = c974[6][c974[5]][13] -- K[13] = false
+											frame.ClearTextOnFocus = c974[6][c974[5]][13]  
 											frame.TextXAlignment = Enum.TextXAlignment.Left
 											frame.LayoutOrder = cosmetic_ui_next()
 											frame.Parent = parent
@@ -133895,7 +134108,7 @@ end
 										end
 										local c975 = CELL(R, 118)
 										cosmetic_ui_button = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: ended in junk after creating the button -> clean n2 body (track colours, outline stroke, return it)
+											 
 											local parent, label, size = ...
 											local props = {}
 											props.AutoButtonColor = false
@@ -133923,7 +134136,7 @@ end
 													label.Text = text
 													fn_value()
 												else
-													r4 = ((os.clock()) + c976[6][c976[5]][40]) -- K[40] = 2
+													r4 = ((os.clock()) + c976[6][c976[5]][40])  
 													label.Text = "are you sure?"
 													task.delay(2, function(...)
 														if r4 ~= 0 then
@@ -133968,7 +134181,7 @@ end
 											local instance = {}
 											instance.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 											instance.Parent = parent_b
-											fn_value_c(fn_value_d("UIStroke", instance), c981[6][c981[5]][84], "outline") -- K[84] = "Color"
+											fn_value_c(fn_value_d("UIStroke", instance), c981[6][c981[5]][84], "outline")  
 											local fn_value_e = target_hud_new
 											local gui = {}
 											gui.ZIndex = 100
@@ -133995,7 +134208,7 @@ end
 											local fn_value_f = target_hud_new
 											local instance_b = {}
 											instance_b.CellSize = UDim2.fromOffset(r3_12, r3_12)
-											instance_b.CellPadding = UDim2.fromOffset(4, c981[6][c981[5]][38]) -- K[38] = 4
+											instance_b.CellPadding = UDim2.fromOffset(4, c981[6][c981[5]][38])  
 											instance_b.FillDirection = Enum.FillDirection.Horizontal
 											instance_b.FillDirectionMaxCells = 7
 											local name
@@ -134012,11 +134225,11 @@ end
 											fn_value_f("UIGridLayout", instance_b)
 											local fn_value_g = target_hud_new
 											local instance_c = {}
-											instance_c.PaddingTop = UDim.new(c981[6][c981[5]][1], 4) -- K[1] = 0
+											instance_c.PaddingTop = UDim.new(c981[6][c981[5]][1], 4)  
 											instance_c.PaddingLeft = UDim.new(0, 4)
 											instance_c.PaddingRight = UDim.new(0, 4)
-											instance_c.PaddingBottom = UDim.new(c981[6][c981[5]][1], 4) -- K[1] = 0
-											-- [fix 11-08 C_loadout_cosmetics] C31: tail was junk -> parent the padding and return the scrolling frame (slots go there)
+											instance_c.PaddingBottom = UDim.new(c981[6][c981[5]][1], 4)  
+											 
 											instance_c.Parent = parent_c
 											fn_value_g("UIPadding", instance_c)
 											do return parent_c end
@@ -134039,10 +134252,10 @@ end
 												local fn_value = cosmetic_ui_text
 												local part = {}
 												part.BackgroundTransparency = 1
-												part.AnchorPoint = Vector2.new(c982[6][c982[5]][172], c982[6][c982[5]][68]) -- K[68] = 1; K[172] = 0.5
+												part.AnchorPoint = Vector2.new(c982[6][c982[5]][172], c982[6][c982[5]][68])  
 												part.Position = UDim2.new(0.5, 0, 1, -2)
-												part.Size = UDim2.new(1, -4, c982[6][c982[5]][1], 12) -- K[1] = 0
-												part.TextSize = c982[6][c982[5]][137] -- K[137] = 10
+												part.Size = UDim2.new(1, -4, c982[6][c982[5]][1], 12)  
+												part.TextSize = c982[6][c982[5]][137]  
 												part.TextTruncate = Enum.TextTruncate.AtEnd
 												part.TextStrokeTransparency = 0.5
 												clone = fn_value("TextLabel", part)
@@ -134146,14 +134359,14 @@ end
 												end
 												clone.AnchorPoint = fn_value(0.5, r2_9[172])
 												clone.Position = UDim2.fromScale(0.5, 0.5)
-												clone.Size = UDim2.fromScale(c984[6][c984[5]][172], 0.5) -- K[172] = 0.5
+												clone.Size = UDim2.fromScale(c984[6][c984[5]][172], 0.5)  
 												do return clone end
 											end
 											local r3
 											local r2_3
 											r2_3, r3 = fn_value(r7_2)
 											local fn_value_c = set_identity
-											local r7 = c984[6][c984[5]][118] -- K[118] = 8
+											local r7 = c984[6][c984[5]][118]  
 											fn_value_c(r7)
 											if not r2_3 then
 												do return r13 end
@@ -134239,7 +134452,7 @@ end
 																	image = ""
 																end
 															end
-															r8 = c988[6][c988[5]][68] -- K[68] = 1
+															r8 = c988[6][c988[5]][68]  
 														end
 													else
 														image = cosmetic_ui_skin_image(r25, r26)
@@ -134254,7 +134467,7 @@ end
 											local part = {}
 											part.ZIndex = 999
 											part.AnchorPoint = Vector2.new(0.5, 0.5)
-											part.Position = UDim2.fromScale(c988[6][c988[5]][172], 0.5) -- K[172] = 0.5
+											part.Position = UDim2.fromScale(c988[6][c988[5]][172], 0.5)  
 											part.Size = UDim2.fromScale(r8, r8)
 											part.BackgroundTransparency = 1
 											part.BorderSizePixel = 0
@@ -134275,7 +134488,7 @@ end
 											local r4_5 = 0.4
 											local size = from_scale_b(r3_5, r4_5)
 											part_b.Size = size
-											part_b.BackgroundTransparency = c988[6][c988[5]][68] -- K[68] = 1
+											part_b.BackgroundTransparency = c988[6][c988[5]][68]  
 											part_b.BorderSizePixel = 0
 											local r2_6 = vC_1
 											local r2_5 = 3039062483
@@ -134286,7 +134499,7 @@ end
 											local r4_4 = vC_1
 											local r4_3 = 3389518059
 											local r4_2 = true
-											part_b.ImageColor3 = fn_value_f(0, 0, c988[6][c988[5]][1]) -- K[1] = 0
+											part_b.ImageColor3 = fn_value_f(0, 0, c988[6][c988[5]][1])  
 											part_b.Parent = parent_c
 											fn_value_e("ImageLabel", part_b)
 											local r34
@@ -134368,7 +134581,7 @@ end
 												else
 													local title = r4_2.title
 													local mode = cosmetic_ui_ref.mode
-													local r30_5 = mode:sub(1, c994[6][c994[5]][68]) -- K[68] = 1
+													local r30_5 = mode:sub(1, c994[6][c994[5]][68])  
 													local r2_5 = r30_5:upper()
 													local mode_b = cosmetic_ui_ref.mode
 													title.Text = r2_5 .. mode_b:sub(2) .. " Off"
@@ -134377,12 +134590,12 @@ end
 												local enabled = r6_2.enabled
 												local color3
 												if enabled then
-													color3 = Color3.new(1, c994[6][c994[5]][68], 1) -- K[68] = 1
+													color3 = Color3.new(1, c994[6][c994[5]][68], 1)  
 													if not (color3) then
-														color3 = Color3.new(1, c994[6][c994[5]][1], c994[6][c994[5]][1]) -- K[1] = 0
+														color3 = Color3.new(1, c994[6][c994[5]][1], c994[6][c994[5]][1])  
 													end
 												else
-													color3 = Color3.new(1, c994[6][c994[5]][1], c994[6][c994[5]][1]) -- K[1] = 0
+													color3 = Color3.new(1, c994[6][c994[5]][1], c994[6][c994[5]][1])  
 												end
 												preview.ImageColor3 = color3
 												local preview_b = r4_2.preview
@@ -134398,7 +134611,7 @@ end
 											end
 										end
 										cosmetic_ui_set_check = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: both branches were junk -> n2: paint the "inverted" box accent/element
+											 
 											local ui = cosmetic_ui
 											ui.inverted_state = (...) and true or false
 											local box = ui.inverted_box
@@ -134642,7 +134855,7 @@ end
 															local gui_d = item
 															if not r6[gui_d] then
 																cosmetic_ui_ref.visible[gui_d] = r31
-																gui_d.Visible = c995[6][c995[5]][13] -- K[13] = false
+																gui_d.Visible = c995[6][c995[5]][13]  
 															end
 														end
 														local random_button
@@ -134753,7 +134966,7 @@ end
 															random_b = true
 														else
 															if not random_b then
-																random_b = c998[6][c998[5]][13] -- K[13] = false
+																random_b = c998[6][c998[5]][13]  
 															end
 														end
 														r5_3.random = random_b
@@ -134772,7 +134985,7 @@ end
 													until true
 													cosmetic_ui_notify("applied " .. mode .. ": " .. name_b:lower() .. " to all weapons")
 													cosmetic_changer_save()
-													cosmetic_unlock_sync(r16, mode, c998[6][c998[5]][85]) -- K[85] = true
+													cosmetic_unlock_sync(r16, mode, c998[6][c998[5]][85])  
 													cosmetic_ui_refresh()
 													if mode ~= "finisher" then
 														cosmetic_changer_queue()
@@ -134816,7 +135029,7 @@ end
 											cosmetic_ui.mode = "skin"
 											cosmetic_changer_save()
 											local fn_value_d = cosmetic_unlock_sync
-											local r8 = c999[6][c999[5]][85] -- K[85] = true
+											local r8 = c999[6][c999[5]][85]  
 											local r6
 											local r11
 											r6 = r11
@@ -134827,8 +135040,8 @@ end
 										end
 										local c1000 = CELL(R, 136)
 										cosmetic_ui_order_held = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: both paths were junk (n2 too). Held weapons (local fighter Items) sort first in the weapon grid
-											-- (grid sorts by Name; build_rest names the slots string.char(index + 4), chars 1..4 are free for held items).
+											 
+											 
 											local slots = cosmetic_ui.weapon_slots
 											if type(slots) ~= "table" then
 												return
@@ -134865,7 +135078,7 @@ end
 											local vC_1, vG_1, vV_1 = 1689776445, nil, 3079548891
 											local cosmetic_ui_ref = cosmetic_ui
 											if cosmetic_ui_ref.gui then
-												-- [fix 11-08 C_loadout_cosmetics] C31: was a self-loop when the panel already exists -> every 2nd sync destroyed it (n2: return cosmetic_ui)
+												 
 												do return cosmetic_ui_ref end
 											end
 											local fn_value_b = instance_b_ref_d
@@ -134947,7 +135160,7 @@ end
 											find_first_child = find_first_child(automatic_size, fn_value_b)
 											parent_b.AnchorPoint = find_first_child
 											from_scale = UDim2.fromScale
-											automatic_size = c1002[6][c1002[5]][172] -- K[172] = 0.5
+											automatic_size = c1002[6][c1002[5]][172]  
 											fn_value_b = 0.5
 											find_first_child = from_scale
 											find_first_child = find_first_child(automatic_size, fn_value_b)
@@ -134968,7 +135181,7 @@ end
 											parent_b.AutomaticSize = automatic_size
 											parent_b.BorderSizePixel = 0
 											parent_b.Active = true
-											automatic_size = c1002[6][c1002[5]][68] -- K[68] = 1
+											automatic_size = c1002[6][c1002[5]][68]  
 											parent_b.ZIndex = automatic_size
 											parent_b.Parent = parent
 											hui = "Frame"
@@ -134980,7 +135193,7 @@ end
 											fn_value_b(from_scale, hui, parent_b)
 											hui = cosmetic_ui_track
 											title_template = target_hud_new
-											local r12_15 = c1002[6][c1002[5]][74] -- K[74] = "UIStroke"
+											local r12_15 = c1002[6][c1002[5]][74]  
 											local instance = {}
 											automatic_size = Enum.ApplyStrokeMode
 											automatic_size = automatic_size.Border
@@ -135063,7 +135276,7 @@ end
 												padding = padding(sort_order, layout_order)
 												instance_c.PaddingLeft = padding
 												weapon_box = UDim.new
-												layout_order = c1002[6][c1002[5]][137] -- K[137] = 10
+												layout_order = c1002[6][c1002[5]][137]  
 												sort_order = 0
 												padding = weapon_box
 												padding = padding(sort_order, layout_order)
@@ -135074,7 +135287,7 @@ end
 												layout_order = {}
 												layout_order.BackgroundTransparency = 1
 												padding = UDim2.new
-												instance_c = c1002[6][c1002[5]][68] -- K[68] = 1
+												instance_c = c1002[6][c1002[5]][68]  
 												local part = 0
 												local gui = 0
 												local r14_2 = 18
@@ -135086,7 +135299,7 @@ end
 												sort_order = cosmetic_ui_next
 												sort_order = sort_order()
 												layout_order.LayoutOrder = sort_order
-												sort_order = c1002[6][c1002[5]][85] -- K[85] = true
+												sort_order = c1002[6][c1002[5]][85]  
 												layout_order.Active = sort_order
 												layout_order.Parent = from_scale
 												sort_order = "TextLabel"
@@ -135098,7 +135311,7 @@ end
 												gui = {}
 												gui.BorderSizePixel = 0
 												sort_order = UDim2.new
-												local r18_5 = c1002[6][c1002[5]][1] -- K[1] = 0
+												local r18_5 = c1002[6][c1002[5]][1]  
 												local size_b = 1
 												local r19_5 = 0
 												local r20_5 = 1
@@ -135125,7 +135338,7 @@ end
 												weapon_box = weapon_box(from_scale, size, instance_c)
 												cosmetic_ui_ref.weapon_box = weapon_box
 												padding = cosmetic_ui_grid
-												size = c1002[6][c1002[5]][85] -- K[85] = true
+												size = c1002[6][c1002[5]][85]  
 												weapon_box = padding
 												weapon_box = weapon_box(from_scale, size)
 												cosmetic_ui_ref.weapon_grid = weapon_box
@@ -135136,14 +135349,14 @@ end
 												weapon_box = weapon_box(from_scale, size, instance_c)
 												cosmetic_ui_ref.cosmetic_box = weapon_box
 												padding = cosmetic_ui_grid
-												size = c1002[6][c1002[5]][13] -- K[13] = false
+												size = c1002[6][c1002[5]][13]  
 												weapon_box = padding
 												weapon_box = weapon_box(from_scale, size)
 												cosmetic_ui_ref.cosmetic_grid = weapon_box
 												weapon_box = cosmetic_ui_text
 												layout_order = {}
 												layout_order.BackgroundTransparency = 1
-												sort_order = c1002[6][c1002[5]][13] -- K[13] = false
+												sort_order = c1002[6][c1002[5]][13]  
 												layout_order.AutoButtonColor = sort_order
 												padding = UDim2.new
 												size_b = 1
@@ -135157,7 +135370,7 @@ end
 												sort_order = cosmetic_ui_next
 												sort_order = sort_order()
 												layout_order.LayoutOrder = sort_order
-												sort_order = c1002[6][c1002[5]][13] -- K[13] = false
+												sort_order = c1002[6][c1002[5]][13]  
 												layout_order.Visible = sort_order
 												layout_order.Parent = from_scale
 												sort_order = "TextButton"
@@ -135209,7 +135422,7 @@ end
 												part = {}
 												part.BackgroundTransparency = 1
 												size = UDim2.fromOffset
-												sort_order = c1002[6][c1002[5]][153] -- K[153] = 20
+												sort_order = c1002[6][c1002[5]][153]  
 												layout_order = 0
 												padding = size
 												padding = padding(sort_order, layout_order)
@@ -135227,7 +135440,7 @@ end
 												sort_order = Enum.TextXAlignment
 												sort_order = sort_order.Left
 												part.TextXAlignment = sort_order
-												sort_order = c1002[6][c1002[5]][200] -- K[200] = 6
+												sort_order = c1002[6][c1002[5]][200]  
 												part.ZIndex = sort_order
 												part.Parent = weapon_box
 												instance_c("TextLabel", part)
@@ -135294,7 +135507,7 @@ end
 												sort_order = sort_order.LayoutOrder
 												part.SortOrder = sort_order
 												weapon_box = UDim.new
-												sort_order = c1002[6][c1002[5]][1] -- K[1] = 0
+												sort_order = c1002[6][c1002[5]][1]  
 												layout_order = 2
 												padding = weapon_box
 												padding = padding(sort_order, layout_order)
@@ -135364,8 +135577,8 @@ end
 										local c1012 = r213
 										local flags_b_ref_209 = flags_b
 										cosmetic_ui_build_rest = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C31: lifted body was garbled and ended in junk -> clean n2 cosmetic_ui_build_rest
-											-- (c1012 = UI lib, c1013 = flags, c1014 = UserInputService, c1015 = RunService)
+											 
+											 
 											local window, handle = ...
 											local ui = cosmetic_ui
 											local applyAll = cosmetic_ui_button(window, "apply selected to all")
@@ -135522,7 +135735,7 @@ end
 											local enabled, gui, gui_b, cosmetic_ui2, cosmetic_slots
 											if flags_b_ref_210.cosmetics_changer_show then
 												if menu_open_state then
-													enabled = c1017[6][c1017[5]][85] -- K[85] = true
+													enabled = c1017[6][c1017[5]][85]  
 													if enabled then
 														if pcall(cosmetic_ui_build) then
 															if cosmetic_ui.gui then
@@ -135547,7 +135760,7 @@ end
 															cosmetic_ui.visible = ({})
 														end
 													else
-														enabled = c1017[6][c1017[5]][13] -- K[13] = false
+														enabled = c1017[6][c1017[5]][13]  
 														if enabled then
 															if pcall(cosmetic_ui_build) then
 																if cosmetic_ui.gui then
@@ -135582,7 +135795,7 @@ end
 														end
 													end
 												else
-													enabled = c1017[6][c1017[5]][13] -- K[13] = false
+													enabled = c1017[6][c1017[5]][13]  
 													if enabled then
 														if pcall(cosmetic_ui_build) then
 															if cosmetic_ui.gui then
@@ -135617,7 +135830,7 @@ end
 													end
 												end
 											else
-												enabled = c1017[6][c1017[5]][13] -- K[13] = false
+												enabled = c1017[6][c1017[5]][13]  
 												if enabled then
 													if pcall(cosmetic_ui_build) then
 														if cosmetic_ui.gui then
@@ -135659,7 +135872,7 @@ end
 									end
 									R[4] = r213.accent_refreshers
 									if not R[4] then
-										R[4] = {} -- [fix p3 G24] n2 21655: UI library without accent_refreshers -> {} (was a jump to self-loop cut 24079: main died)
+										R[4] = {}  
 									end
 									r213.accent_refreshers = R[4]
 									shake = table.insert
@@ -135727,7 +135940,7 @@ end
 											if c1096.config_flags then
 												local music_player = c1096.config_flags.music_player
 												if music_player then
-													pcall(music_player, c1097[6][c1097[5]][13]) -- K[13] = false
+													pcall(music_player, c1097[6][c1097[5]][13])  
 												else
 													flags_b_ref_212.music_player = false
 												end
@@ -135738,9 +135951,9 @@ end
 										local c1099 = CELL(R, 118)
 										local c1100 = r213
 										music_player_load = function(...)
-											-- [fix 11-08 E_world_misc] clean rewrite of music_player_load (proto P2628; same steps as the n2 lift 47375-47515).
-											-- Every exit of the lifted state machine was "junk path: self-loop at block 18/21/23/24", so the thread died right
-											-- after HttpGet / loadstring and the player never appeared.
+											 
+											 
+											 
 											local api = music_player.api
 											if api then
 												return api
@@ -135778,7 +135991,7 @@ end
 												return fail(compile_error)
 											end
 											local theme_ok, theme = pcall(music_player_theme)
-											set_identity(c1099[6][c1099[5]][118]) -- K[118] = 8
+											set_identity(c1099[6][c1099[5]][118])  
 											local ok2, api_b = pcall(chunk, {
 												embedded = true,
 												root = c1100.directory,
@@ -135798,8 +136011,8 @@ end
 										local flags_b_ref_213 = flags_b
 										local c1102 = CELL(R, 118)
 										music_player_sync = function(...)
-											-- [fix 11-08 E_world_misc] music_player_sync rebuilt: both paths were "UNRESOLVED: buffer.readu8(...442861599...)"
-											-- (body constant not decrypted), so every toggle change / menu open / startup sync errored. Same as the n2 lift 47517-47548.
+											 
+											 
 											local api = music_player.api
 											if not api then
 												if not flags_b_ref_213.music_player then
@@ -135810,7 +136023,7 @@ end
 													return
 												end
 											end
-											set_identity(c1102[6][c1102[5]][118]) -- K[118] = 8
+											set_identity(c1102[6][c1102[5]][118])  
 											pcall(api.set_visible, menu_open_state)
 											pcall(api.set_enabled, flags_b_ref_213.music_player and true or false)
 										end
@@ -135818,7 +136031,7 @@ end
 										local c1104 = r213
 										music_player_clear = function(...)
 											local api = music_player.api
-											set_identity(c1103[6][c1103[5]][118]) -- K[118] = 8
+											set_identity(c1103[6][c1103[5]][118])  
 											if api then
 												if (type(api.clear_settings)) ~= "function" then
 													pcall(delfile, (c1104.directory .. "/data/music_player.json"))
@@ -135845,7 +136058,7 @@ end
 									end
 									R[4] = r213.accent_refreshers
 									if not R[4] then
-										R[4] = {} -- [fix p3 G24] n2 26685: UI library without accent_refreshers -> {} (was a jump to self-loop cut 24079: main died)
+										R[4] = {}  
 									end
 									do
 										r213.accent_refreshers = R[4]
@@ -135877,7 +136090,7 @@ end
 												do return end
 											end
 											local KEYBIND_LIST_WIDTH_ref = KEYBIND_LIST_WIDTH
-											local r14 = c1063[6][c1063[5]][1] -- K[1] = 0
+											local r14 = c1063[6][c1063[5]][1]  
 											for key, row in keybind_list.rows, r15, r6 do
 												local gui = row
 												if not gui.Visible then
@@ -135906,9 +136119,9 @@ end
 												items = c1064.items
 											end
 											if typeof(items) ~= c1065[6][c1065[5]][191] then
-												-- [fix 11-08 sound_indicators] was a junk self-loop: menu items not an Instance yet -> no list this tick (n2 lift)
+												 
 												do return nil end
-											end -- K[191] = "Instance"
+											end  
 											local text_label = items:FindFirstChildWhichIsA("TextLabel", true)
 											local keybind_list_ref = keybind_list
 											if text_label then
@@ -135918,19 +136131,19 @@ end
 											local frame_c = Instance.new("Frame")
 											frame_c.Name = "\000"
 											frame_c.AnchorPoint = Vector2.new(0, 0.5)
-											frame_c.Position = UDim2.new(0, c1065[6][c1065[5]][137], c1065[6][c1065[5]][172], 0) -- K[172] = 0.5; K[137] = 10
+											frame_c.Position = UDim2.new(0, c1065[6][c1065[5]][137], c1065[6][c1065[5]][172], 0)  
 											frame_c.Size = UDim2.fromOffset(KEYBIND_LIST_WIDTH, 23)
-											frame_c.BorderSizePixel = c1065[6][c1065[5]][1] -- K[1] = 0
-											frame_c.Visible = c1065[6][c1065[5]][13] -- K[13] = false
+											frame_c.BorderSizePixel = c1065[6][c1065[5]][1]  
+											frame_c.Visible = c1065[6][c1065[5]][13]  
 											frame_c.ZIndex = 100
-											local stroke = Instance.new(c1065[6][c1065[5]][74]) -- K[74] = "UIStroke"
+											local stroke = Instance.new(c1065[6][c1065[5]][74])  
 											stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 											stroke.Parent = frame_c
 											local fn_value = Instance.new
 											local r2 = 287482534
 											local bar = fn_value("Frame")
-											bar.BorderSizePixel = c1065[6][c1065[5]][1] -- K[1] = 0
-											bar.Size = UDim2.new(1, c1065[6][c1065[5]][1], 0, c1065[6][c1065[5]][40]) -- K[40] = 2; K[1] = 0
+											bar.BorderSizePixel = c1065[6][c1065[5]][1]  
+											bar.Size = UDim2.new(1, c1065[6][c1065[5]][1], 0, c1065[6][c1065[5]][40])  
 											bar.ZIndex = 102
 											bar.Parent = frame_c
 											local text_label_b = Instance.new("TextLabel")
@@ -135978,7 +136191,7 @@ end
 												local game_ref = game
 												local get_service = game_ref.GetService
 												local r6_6 = table.pack(get_service(game_ref, "CoreGui"))
-												-- [fix 11-08 sound_indicators] was a junk self-loop: no gethui() -> parent the keybind list to CoreGui (n2 lift)
+												 
 												hui = fn_value_b(unpack(r6_6, 1, r6_6.n))
 											until true
 											do
@@ -136070,7 +136283,7 @@ end
 											local layout_order = ...
 											local gui = keybind_list.rows[layout_order]
 											if gui then
-												-- [fix 11-07] row already exists -> reuse it; was an endless loop
+												 
 												gui.Visible = true
 												do return gui end
 											end
@@ -136079,7 +136292,7 @@ end
 											text_label.Size = UDim2.new(1, 0, 0, KEYBIND_LIST_ROW)
 											text_label.TextSize = 13
 											text_label.TextXAlignment = Enum.TextXAlignment.Left
-											-- [fix 11-07] RECONSTRUCTED rest of the new keybind row (styled like the list title); was an endless loop
+											 
 											if keybind_list.font then
 												text_label.FontFace = keybind_list.font
 											end
@@ -136090,7 +136303,7 @@ end
 											text_label.Text = ""
 											text_label.ZIndex = 103
 											text_label.LayoutOrder = layout_order
-											-- [fix 11-08 sound_indicators] re-measure the list when the row text size settles (n2 lift)
+											 
 											pcall(function(...)
 												text_label:GetPropertyChangedSignal("TextBounds"):Connect(function(...)
 													pcall(keybind_list_resize)
@@ -136103,10 +136316,10 @@ end
 										local flags_b_ref_214 = flags_b
 										local c1080 = CELL(R, 118)
 										keybind_list_update = function(...)
-											-- [fix 11-08 sound_indicators] RECONSTRUCTED from the n2 lift. The "toggle off", "key is bound" and "next row" paths were
-											-- junk self-loops: as soon as one keybind had a key the update threw (list never filled / shown), and turning the menu
-											-- "keybind" toggle (flag keybind_list) off never hid it. One row per bound keybind: "[key] name (mode)", accent colour
-											-- while active; the window shows only while something is bound.
+											 
+											 
+											 
+											 
 											if flags_b_ref_214.keybind_list ~= true then
 												if keybind_list.frame then
 													keybind_list.frame.Visible = false
@@ -136167,11 +136380,11 @@ end
 													label.Visible = true
 												end
 												for i = #entries + 1, #keybind_list.rows do
-													keybind_list.rows[i].Visible = c1080[6][c1080[5]][13] -- K[13] = false
+													keybind_list.rows[i].Visible = c1080[6][c1080[5]][13]  
 												end
 												keybind_list_resize()
 											end
-											frame.Visible = #entries > c1080[6][c1080[5]][1] -- K[1] = 0
+											frame.Visible = #entries > c1080[6][c1080[5]][1]  
 										end
 										shake = keybind_list
 										R[5] = keybind_list.entries
@@ -136215,9 +136428,9 @@ end
 									shake = flags_b.music_player
 									if shake then
 										task.spawn(music_player_sync)
-										-- [fix 11-08 sound_indicators] was a junk self-loop: with "music player" on at load main died here, so ue_play_sound /
-										-- ue_play_hit_sound / ue_play_shoot_sound, the menu crosshair lines and the indicator step were never made (preview did nothing).
-										-- After music_player_sync is spawned the VM goes on with the same setup as with the music player off.
+										 
+										 
+										 
 									end
 									do
 										local c772 = CELL(R, 118)
@@ -136226,7 +136439,7 @@ end
 											soundId, volume, playback_speed, arg2 = ...
 											if not ((type(soundId)) ~= "string") then
 												if soundId ~= "" then
-													set_identity(c772[6][c772[5]][118]) -- K[118] = 8
+													set_identity(c772[6][c772[5]][118])  
 													local sound = Instance.new("Sound")
 													sound.Name = "\000"
 													sound.SoundId = soundId
@@ -136256,7 +136469,7 @@ end
 																	end
 																end)
 															end
-														end -- K[1] = 0
+														end  
 													end
 													sound:Play()
 													local ended = sound.Ended
@@ -136287,14 +136500,14 @@ end
 											local r7 = UE_HIT_SOUNDS_ref[hit_sounds_selected]
 											local num = tonumber(flags_b_ref_215.hit_sounds_volume)
 											if not (num) then
-												num = c778[6][c778[5]][172] -- K[172] = 0.5
+												num = c778[6][c778[5]][172]  
 											end
 											fn_value(r7, num, 1, 0)
 										end
 										local flags_b_ref_216 = flags_b
 										local c780 = CELL(R, 118)
 										R[3] = function(...)
-											-- [fix 11-07] RECONSTRUCTED (preset + custom paths were UNRESOLVED / junk): play the picked shoot sound
+											 
 											local shoot_sound_change_value = flags_b_ref_216.shoot_sound_change_value
 											if not shoot_sound_change_value or shoot_sound_change_value == "disable" then
 												return
@@ -136305,11 +136518,11 @@ end
 											else
 												local digits = tostring(flags_b_ref_216.shoot_sound_custom_value or ""):match("%d+")
 												id = digits and ("rbxassetid://" .. digits) or nil
-											end -- K[73] = "custom"
+											end  
 											if not id then
 												return
 											end
-											ue_play_sound(id, tonumber(flags_b_ref_216.shoot_sound_volume) or c780[6][c780[5]][172], tonumber(flags_b_ref_216.shoot_sound_speed) or 1, (tonumber(flags_b_ref_216.shoot_sound_start) or 0) / 100) -- K[172] = 0.5
+											ue_play_sound(id, tonumber(flags_b_ref_216.shoot_sound_volume) or c780[6][c780[5]][172], tonumber(flags_b_ref_216.shoot_sound_speed) or 1, (tonumber(flags_b_ref_216.shoot_sound_start) or 0) / 100)  
 										end
 										ue_play_shoot_sound = R[3]
 										ue_tracer_debounce = false
@@ -136377,7 +136590,7 @@ end
 											beam.Attachment1 = attachment_b
 											beam.Parent = attachment
 											local max = math.max
-											local r42_2 = c782[6][c782[5]][1] -- K[1] = 0
+											local r42_2 = c782[6][c782[5]][1]  
 											local floor = math.floor
 											local fn_value_d = tonumber
 											local custom_tracer_glow = flags_b_ref_217.custom_tracer_glow
@@ -136426,7 +136639,7 @@ end
 											local custom_tracer_lifetime = flags_b_ref_217.custom_tracer_lifetime
 											local r2 = fn_value_g(custom_tracer_lifetime)
 											if not (r2) then
-												r2 = c782[6][c782[5]][68] -- K[68] = 1
+												r2 = c782[6][c782[5]][68]  
 											end
 											local r4_2 = vC_1
 											local r4 = 441090273
@@ -136437,7 +136650,7 @@ end
 												local fn_value_b = TweenInfo.new
 												local num = tonumber(flags_b_ref_217.custom_tracer_fade)
 												if not (num) then
-													num = c782[6][c782[5]][68] -- K[68] = 1
+													num = c782[6][c782[5]][68]  
 												end
 												local r12 = fn_value_b(num)
 												local fn_value_c = ipairs
@@ -136526,15 +136739,15 @@ end
 												r11.fade = num_c
 												local num_d = tonumber(flags_b_ref_218.custom_tracer_position_lerp)
 												if not num_d then
-													num_d = c788[6][c788[5]][1] -- K[1] = 0
+													num_d = c788[6][c788[5]][1]  
 												end
 												r11.travel = num_d
-												r11.alpha_0 = c788[6][c788[5]][68] -- K[68] = 1
+												r11.alpha_0 = c788[6][c788[5]][68]  
 												r11.alpha_1 = 1
 												r11.lines = {}
 												r11.shadows = {}
 												if flags_b_ref_218.custom_tracer_outline then
-													local r1_13 = c788[6][c788[5]][68] -- K[68] = 1
+													local r1_13 = c788[6][c788[5]][68]  
 													local TRACER_DRAW_SEGMENTS_ref = TRACER_DRAW_SEGMENTS
 													vq_1 = 1
 													vs_1 = TRACER_DRAW_SEGMENTS_ref + 0
@@ -136547,13 +136760,13 @@ end
 														end
 														local r2_8 = vG_1
 														local line_drawing = Drawing.new("Line")
-														line_drawing.Color = Color3.new(c788[6][c788[5]][1], 0, 0) -- K[1] = 0
+														line_drawing.Color = Color3.new(c788[6][c788[5]][1], 0, 0)  
 														line_drawing.Thickness = thickness + 2
-														line_drawing.Visible = c788[6][c788[5]][13] -- K[13] = false
+														line_drawing.Visible = c788[6][c788[5]][13]  
 														r11.shadows[r2_8] = line_drawing
 													end
 												end
-												local r1_8 = c788[6][c788[5]][68] -- K[68] = 1
+												local r1_8 = c788[6][c788[5]][68]  
 												local TRACER_DRAW_SEGMENTS_ref_b = TRACER_DRAW_SEGMENTS
 												vq_1 = 1
 												vs_1 = TRACER_DRAW_SEGMENTS_ref_b + 0
@@ -136602,7 +136815,7 @@ end
 															ue_tracer_debounce = false
 														end)
 														local ue_tracer = Config.UeTracer
-														-- [fix 11-08 tracers] tolerate a missing Config.UeTracer / a {Color = Color3} value; anything else -> default white
+														 
 														custom_tracer_enabled = type(ue_tracer) == "table" and ue_tracer.Color1 or nil
 														if typeof(custom_tracer_enabled) ~= "Color3" and type(custom_tracer_enabled) == "table" then
 															custom_tracer_enabled = custom_tracer_enabled.Color
@@ -136611,10 +136824,10 @@ end
 															custom_tracer_enabled = nil
 														end
 														if not custom_tracer_enabled then
-															custom_tracer_enabled = Color3.new(1, c791[6][c791[5]][68], 1) -- K[68] = 1
+															custom_tracer_enabled = Color3.new(1, c791[6][c791[5]][68], 1)  
 														end
 														local ue_tracer_b = Config.UeTracer
-														-- [fix 11-08 tracers] tolerate a missing Config.UeTracer / a {Color = Color3} value; anything else -> default white
+														 
 														color = type(ue_tracer_b) == "table" and ue_tracer_b.Color2 or nil
 														if typeof(color) ~= "Color3" and type(color) == "table" then
 															color = color.Color
@@ -136627,7 +136840,7 @@ end
 														end
 													end
 													if not color then
-														color = Color3.new(1, 1, c791[6][c791[5]][68]) -- K[68] = 1
+														color = Color3.new(1, 1, c791[6][c791[5]][68])  
 													end
 													local custom_tracer_selected = flags_b_ref_219.custom_tracer_selected
 													if custom_tracer_selected then
@@ -136664,12 +136877,12 @@ end
 										CLOSEK(R, 12)
 										local drawing_b = R[3]("Line")
 										R[13].Thickness = 4
-										R[3] = Color3.new(0, R[118][1], 0) -- K[1] = 0
+										R[3] = Color3.new(0, R[118][1], 0)  
 										R[13].Color = R[3]
 										R[13].Visible = false
 										drawing_b.Thickness = 2
 										drawing_b.Color = Color3.fromHSV(0.758667, 0.603922, 1)
-										drawing_b.Visible = R[118][13] -- K[13] = false
+										drawing_b.Visible = R[118][13]  
 										R[6] = ue_crosshair.lines
 										R[3] = {}
 										R[4] = drawing_b
@@ -136688,10 +136901,10 @@ end
 										local c925 = CELL(R, 118)
 										ue_screen_origin = function(...)
 											local arg = ...
-											-- [fix 11-07] RECONSTRUCTED (barrel / fallback paths were junk errors): target -> barrel -> screen centre
+											 
 											local cam = workspace.CurrentCamera
 											if dropdown_has(arg, "position on target") and target_screen_point then
-												-- [fix 11-08 crosshair] pcall + type check: a target lookup error used to make pcall(ue_crosshair_step) fail silently (no crosshair)
+												 
 												local okTarget, result = pcall(target_screen_point)
 												if okTarget and typeof(result) == "Vector2" then
 													return result
@@ -136738,7 +136951,7 @@ end
 											repeat
 												screen_gui = Instance.new("ScreenGui")
 												screen_gui.Name = "\000"
-												screen_gui.IgnoreGuiInset = c927[6][c927[5]][85] -- K[85] = true
+												screen_gui.IgnoreGuiInset = c927[6][c927[5]][85]  
 												screen_gui.ResetOnSpawn = false
 												screen_gui.DisplayOrder = 2147483646
 												if gethui then
@@ -136751,7 +136964,7 @@ end
 												local game_ref = game
 												local get_service = game_ref.GetService
 												local r2_16 = table.pack(get_service(game_ref, "CoreGui"))
-												-- [fix 11-07] RECONSTRUCTED (was a self-loop): parent to CoreGui when gethui() is missing
+												 
 												hui = fn_value(unpack(r2_16, 1, r2_16.n))
 											until true
 											screen_gui.Parent = hui
@@ -136764,9 +136977,9 @@ end
 											text_label.RichText = true
 											text_label.TextXAlignment = Enum.TextXAlignment.Center
 											text_label.TextYAlignment = Enum.TextYAlignment.Top
-											text_label.TextColor3 = Color3.new(c927[6][c927[5]][68], c927[6][c927[5]][68], 1) -- K[68] = 1
+											text_label.TextColor3 = Color3.new(c927[6][c927[5]][68], c927[6][c927[5]][68], 1)  
 											text_label.TextStrokeTransparency = 0
-											text_label.TextStrokeColor3 = Color3.new(0, c927[6][c927[5]][1], 0) -- K[1] = 0
+											text_label.TextStrokeColor3 = Color3.new(0, c927[6][c927[5]][1], 0)  
 											text_label.Text = ""
 											text_label.Visible = false
 											text_label.Parent = screen_gui
@@ -136821,7 +137034,7 @@ end
 														text2 = "idle"
 													end
 													do return text2 end
-												end -- K[97] = 0.34999999999999998
+												end  
 												if hub_state == "attacking" then
 													text = status_target_name(hub_target)
 													if text then
@@ -136866,7 +137079,7 @@ end
 													text2 = "idle"
 												end
 												do return text2 end
-											end -- K[97] = 0.34999999999999998
+											end  
 											if hub_state == "attacking" then
 												text = status_target_name(hub_target)
 												if text then
@@ -136958,7 +137171,7 @@ end
 													if manipulationEnabled then
 														manipulationEnabled = manip_result2 ~= Vector3.zero
 														if manipulationEnabled then
-															manipulationEnabled = ((os.clock()) - manip_result.at) < c931[6][c931[5]][25] -- K[25] = 0.14999999999999999
+															manipulationEnabled = ((os.clock()) - manip_result.at) < c931[6][c931[5]][25]  
 														end
 													end
 												end
@@ -136971,7 +137184,7 @@ end
 										ue_indicator_ammo_text = function(...)
 											local R_1 = {}
 											local r4_11 = c932[6][c932[5]]
-											local r6_4 = type(r4_11) == c933[6][c933[5]][193] -- K[193] = "table"
+											local r6_4 = type(r4_11) == c933[6][c933[5]][193]  
 											if r6_4 then
 												r6_4 = rawget(r4_11, "EquippedItem")
 											end
@@ -137048,7 +137261,7 @@ end
 																															end
 																															fn_value = r3 .. ue_indicator_format("max ammo", max_ammo)
 																															r15 = r15 .. fn_value
-																															-- [fix 11-07] RECONSTRUCTED (was a junk error): after "max ammo", add "reserve" if picked (same as the other branch)
+																															 
 																															if dropdown_has(indicator_ammo_style, "reserve") then
 																																loop_exit_2 = 1
 																																break
@@ -137361,7 +137574,7 @@ end
 											end
 											local r11 = {}
 											r11.instances = {}
-											r11.changing = c935[6][c935[5]][13] -- K[13] = false
+											r11.changing = c935[6][c935[5]][13]  
 											r11.connections = {}
 											local c936 = r3
 											local fn_value_c = function(...)
@@ -137400,7 +137613,7 @@ end
 													r4 = {}
 												end
 												instances[class_name] = r4
-												r4[instance] = r15 -- [fix 11-07] (was a junk error) remember this instance's original properties
+												r4[instance] = r15  
 												do return end
 											end
 											local connections = r11.connections
@@ -137422,7 +137635,7 @@ end
 											end
 											local r6 = connect(descendant_added, r8)
 											connections[r16] = r6
-											-- [fix 11-07] RECONSTRUCTED (loop over the existing descendants was a junk error): cache them, store + return the record
+											 
 											for _, d in ipairs(container:GetDescendants()) do
 												pcall(fn_value_c, d)
 											end
@@ -137440,7 +137653,7 @@ end
 												while true do
 													if not c945[6][c945[5]][85] then
 														break
-													end -- K[85] = true
+													end  
 													continue
 												end
 											end
@@ -137494,8 +137707,8 @@ end
 											arg, arg2 = ...
 											if (typeof(arg2)) ~= c949[6][c949[5]][191] then
 												do return end
-											end -- K[191] = "Instance"
-											-- [fix 11-07] RECONSTRUCTED (was a junk error): settings on -> run the class handlers over the cached instances, off -> restore
+											end  
+											 
 											local s = arg.settings()
 											if not s then
 												pcall(vm_override_restore, arg, arg2)
@@ -137533,7 +137746,7 @@ end
 											local positions
 											if r2_40 then
 												do
-													return r2_40 -- [fix 11-07] (was a self-loop) mesh already built -> cached one
+													return r2_40  
 												end
 											end
 											local magnitude
@@ -137587,7 +137800,7 @@ end
 																					positions[r8_10] = r7_2:GetPosition(face_vertices[r8_10])
 																				end
 																				local vector = positions[2] - positions[1]
-																				local vector_b = vector:Cross(positions[c950[6][c950[5]][187]] - positions[1]) -- K[187] = 3
+																				local vector_b = vector:Cross(positions[c950[6][c950[5]][187]] - positions[1])  
 																				if 1e-06 <= vector_b.Magnitude then
 																					local r2_17 = #r6_5 + 1
 																					local r8_6 = {}
@@ -137597,7 +137810,7 @@ end
 																					r8_6.normal = vector_b.Unit
 																					r6_5[r2_17] = r8_6
 																				end
-																			end -- K[187] = 3
+																			end  
 																		end
 																		local fn_value_e = ipairs
 																		local r25_2
@@ -137624,7 +137837,7 @@ end
 																				local value_c_ref = value_c
 																				local vertices = value_c_ref.vertices
 																				local r23 = value_c_ref.normal * 0.001
-																				magnitude = c950[6][c950[5]][68] -- K[68] = 1
+																				magnitude = c950[6][c950[5]][68]  
 																				local r3_12 = #vertices
 																				vq_1 = 1
 																				vs_1 = r3_12 + 0
@@ -137641,7 +137854,7 @@ end
 																						local r3_9
 																						repeat
 																							magnitude = vG_1
-																							r3_9 = magnitude % #vertices + c950[6][c950[5]][68] -- K[68] = 1
+																							r3_9 = magnitude % #vertices + c950[6][c950[5]][68]  
 																							local r4_9 = vertices[magnitude]
 																							local r5_10 = vertices[r3_9]
 																							if r4_9 > r5_10 then
@@ -137653,7 +137866,7 @@ end
 																							r6_3 = r4_9 * 1000000 + r5_10
 																						until true
 																						if not r17[r6_3] then
-																							r17[r6_3] = c950[6][c950[5]][85] -- K[85] = true
+																							r17[r6_3] = c950[6][c950[5]][85]  
 																							local r8_4 = value_c_ref.positions[magnitude]
 																							add_triangle = value_c_ref.positions[r3_9]
 																							local vector_c = add_triangle - r8_4
@@ -137668,12 +137881,12 @@ end
 																									local r8_2 = r7_2:AddVertex(r8_4 + unit * 0.00125 + r23)
 																									local r9 = r7_2:AddVertex(add_triangle + unit * 0.00125 + r23)
 																									local r10 = r7_2:AddVertex(add_triangle - unit * 0.00125 + r23)
-																									local r12_2 = c950[6][c950[5]][38] -- K[38] = 4
+																									local r12_2 = c950[6][c950[5]][38]  
 																									t16868161_1 = vq_1
 																									t16868162_1 = vs_1
 																									t16868163_1 = vG_1
 																									for i2 = 1, r12_2 + 0 do
-																										r7_2:AddColor(Color3.new(c950[6][c950[5]][68], 1, 1), 1) -- K[68] = 1
+																										r7_2:AddColor(Color3.new(c950[6][c950[5]][68], 1, 1), 1)  
 																									end
 																									vG_1 = t16868163_1
 																									vs_1 = t16868162_1
@@ -137725,11 +137938,11 @@ end
 										end
 										R[3] = {}
 										R[3].RightArm = true
-										R[3].LeftArm = R[118][85] -- K[85] = true
+										R[3].LeftArm = R[118][85]  
 										VM_OVERRIDE_ARM_PARTS = R[3]
 										R[3] = {}
 										R[3].RightArm = true
-										R[3].LeftArm = R[118][85] -- K[85] = true
+										R[3].LeftArm = R[118][85]  
 										R[3].Camera = true
 										R[3].HumanoidRootPart = true
 										VM_OVERRIDE_GUN_SKIP = R[3]
@@ -137796,7 +138009,7 @@ end
 												do return true end
 											end
 											do
-												return c952[6][c952[5]][13] -- K[13] = false
+												return c952[6][c952[5]][13]  
 											end
 										end
 										CLOSEK(R, 13)
@@ -137813,7 +138026,7 @@ end
 											if arg.textures then
 												transparency = 1
 											else
-												transparency = math.min(c953[6][c953[5]][68], (part.Transparency + arg.transparency)) -- K[68] = 1
+												transparency = math.min(c953[6][c953[5]][68], (part.Transparency + arg.transparency))  
 											end
 											part_b.Transparency = transparency
 											local color = arg.color
@@ -137825,7 +138038,7 @@ end
 										R[13].Texture = texture_d
 										texture_d = {}
 										R[3] = {}
-										R[4] = R[118][84] -- K[84] = "Color"
+										R[4] = R[118][84]  
 										table.move({ R[4], "Transparency" }, 1, 2, 1, R[3])
 										texture_d.cache = R[3]
 										texture_d.handle = function(...)
@@ -137844,7 +138057,7 @@ end
 										R[13].Beam = texture_d
 										texture_d = {}
 										R[3] = {}
-										R[4] = R[118][84] -- K[84] = "Color"
+										R[4] = R[118][84]  
 										table.move({ R[4], "Transparency" }, 1, 2, 1, R[3])
 										texture_d.cache = R[3]
 										texture_d.handle = function(...)
@@ -137870,7 +138083,7 @@ end
 											r1_2, r2_7, r3_4 = fn_value(keypoints)
 											for key, value in r1_2, r2_7, r3_4 do
 												local value_ref = value
-												r18[#r18 + c954[6][c954[5]][68]] = NumberSequenceKeypoint.new(value_ref.Time, math.min(c954[6][c954[5]][68], value_ref.Value + r10.transparency), value_ref.Envelope * (1 - r10.transparency)) -- K[68] = 1
+												r18[#r18 + c954[6][c954[5]][68]] = NumberSequenceKeypoint.new(value_ref.Time, math.min(c954[6][c954[5]][68], value_ref.Value + r10.transparency), value_ref.Envelope * (1 - r10.transparency))  
 											end
 											local color = r10.color
 											local color_sequence
@@ -137898,7 +138111,7 @@ end
 											local object = {}
 											local u2_31 = tonumber(flags_b_ref_225.arm_body_transparency)
 											if not (u2_31) then
-												u2_31 = c956[6][c956[5]][31] -- K[31] = 100
+												u2_31 = c956[6][c956[5]][31]  
 											end
 											object.transparency = (1 - (u2_31 / 100))
 											local arm, arm_b
@@ -137911,7 +138124,7 @@ end
 												arm = arm_b
 											end
 											object.color = arm
-											-- [fix 11-08 C_loadout_cosmetics] C24: material/clothes ignored the arm_material / arm_material_value / arm_disable_textures flags (n2)
+											 
 											if flags_b_ref_225.arm_material then
 												object.material = Enum.Material[flags_b_ref_225.arm_material_value or "ForceField"] or arm_b
 											else
@@ -137938,7 +138151,7 @@ end
 											local value
 											flag = instance.Parent ~= value
 											if flag then
-												flag = (VM_OVERRIDE_ARM_PARTS[instance.Parent.Name]) == c957[6][c957[5]][85] -- K[85] = true
+												flag = (VM_OVERRIDE_ARM_PARTS[instance.Parent.Name]) == c957[6][c957[5]][85]  
 											end
 											do return flag end
 										end
@@ -138037,7 +138250,7 @@ end
 												if not flag then
 													do return flag end
 												end
-												name = instance.Name -- [fix 11-08 C_loadout_cosmetics] C23: MeshPart branch was UNRESOLVED (R15 parts) -> same as the Part branch
+												name = instance.Name  
 												flag = (name:sub(1, 6)) ~= "Hitbox"
 												do return flag end
 											end
@@ -138096,7 +138309,7 @@ end
 											arg, arg2, arg3 = ...
 											set_identity(8)
 											local mesh_content = vm_wire_mesh(arg3.MeshId, arg2)
-											set_identity(c960[6][c960[5]][118]) -- K[118] = 8
+											set_identity(c960[6][c960[5]][118])  
 											arg2.MeshContent = mesh_content
 										end
 										R[13].MeshPart = texture_d
@@ -138140,15 +138353,15 @@ end
 										vm_override_refresh = function(...)
 											local R_1 = {}
 											local r4_2 = c961[6][c961[5]]
-											local r6_3 = type(r4_2) == c962[6][c962[5]][193] -- K[193] = "table"
+											local r6_3 = type(r4_2) == c962[6][c962[5]][193]  
 											if r6_3 then
 												r6_3 = rawget(r4_2, "Items")
 											end
 											if type(r6_3) ~= c962[6][c962[5]][193] then
 												do
-													return -- [fix 11-07] (was a junk error) no item list -> nothing to refresh
+													return  
 												end
-											end -- K[193] = "table"
+											end  
 											local fn_value = ipairs
 											local r3_3 = r6_3
 											local r4
@@ -138159,7 +138372,7 @@ end
 												local value_ref = value
 												if type(value_ref) ~= c962[6][c962[5]][193] then
 													continue
-												end -- K[193] = "table"
+												end  
 												local fn_value_b = vm_override_queue
 												local fn_value_c = rawget
 												local r5 = table.pack(fn_value_c(value_ref, "ViewModel"))
@@ -138180,7 +138393,7 @@ end
 									if S1.t14703233 then
 										local t14703235 = S1.t14703235
 										while true do
-											-- [sleepy] was an unlifted junk path (block 28937): the original is `client_view_model and client_view_model[name]`
+											 
 											local r3_671 = client_view_model and client_view_model[t14703235]
 											R[4] = type(r3_671)
 											if R[4] == "function" then
@@ -138226,7 +138439,7 @@ end
 										R[4] = {}
 										R[5] = {}
 										R[1] = 852391555
-										R[5].__mode = R[118][178] -- K[178] = "k"
+										R[5].__mode = R[118][178]  
 										vm_frozen_idle = R[6](R[4], R[5])
 										R[6] = setmetatable
 										R[4] = {}
@@ -138341,7 +138554,7 @@ end
 													end
 													local fill = Config.UeChams.Fill
 													if not fill then
-														fill = Color3.new(1, 1, c837[6][c837[5]][68]) -- K[68] = 1
+														fill = Color3.new(1, 1, c837[6][c837[5]][68])  
 													end
 													local always_on_top
 													repeat
@@ -138356,7 +138569,7 @@ end
 													highlight.DepthMode = always_on_top
 													local outline = Config.UeChams.Outline
 													if not outline then
-														outline = Color3.new(1, 1, c837[6][c837[5]][68]) -- K[68] = 1
+														outline = Color3.new(1, 1, c837[6][c837[5]][68])  
 													end
 													repeat
 														highlight.OutlineColor = outline
@@ -138365,7 +138578,7 @@ end
 																break
 															end
 														end
-														fill = Color3.new(1 - fill.R, 1 - fill.G, c837[6][c837[5]][68] - fill.B) -- K[68] = 1
+														fill = Color3.new(1 - fill.R, 1 - fill.G, c837[6][c837[5]][68] - fill.B)  
 													until true
 													highlight.FillColor = fill
 													local min = math.min
@@ -138383,7 +138596,7 @@ end
 											do return end
 										end
 										vm_chams_style = R[3]
-										vm_highlight_style = R[3] -- [fix 11-08 C_loadout_cosmetics] C32: own name, vm_chams_style is reused by another chams feature (nil / table)
+										vm_highlight_style = R[3]  
 										local c838 = CELL(R, 136)
 										vm_chams_refresh = function(...)
 											local R_1 = {}
@@ -138446,8 +138659,8 @@ end
 										local flags_b_ref_229 = flags_b
 										local c840 = CELL(R, 118)
 										vm_update_ue = function(...)
-											-- [fix 11-08 C_loadout_cosmetics] C29: lifted body had junk in the sway (pc 342) and offset (pc 617) paths and lost its tail
-											-- (chams style, arm transparency, sprint/equip/idle). Clean n2 vm_update_ue, same captures (c839 = flags).
+											 
+											 
 											local callback, vm, dt, state, cam = ...
 											local opts = flags_b_ref_229.viewmodel_options
 											state = table.clone(state)
@@ -138583,7 +138796,7 @@ end
 									shake, R[4] = shake(require, R[5])
 									if shake then
 										R[3] = type(R[4])
-										R[5] = R[118][193] -- K[193] = "table"
+										R[5] = R[118][193]  
 										if R[3] == R[5] then
 											R[3] = type(R[4].SetActive) == "function"
 											if R[3] then
@@ -138607,10 +138820,10 @@ end
 														local list = pack(unpack(fn_value, 1, fn_value.n))
 														if arg2 ~= true then
 															do
-																return table.unpack(list, c1126[6][c1126[5]][68], list.n) -- K[68] = 1
+																return table.unpack(list, c1126[6][c1126[5]][68], list.n)  
 															end
 														end
-														-- [fix 11-08 C_loadout_cosmetics] C30: both arg2 == true branches were junk (error after every aim-in). n2 body.
+														 
 														if vm_option(flags_b_ref_230.viewmodel_options, "aiming animation") then
 															local frame = rawget(arg, "BlurFrame")
 															if typeof(frame) == "Instance" then
@@ -138686,19 +138899,19 @@ end
 														arg3 = table.clone(arg3)
 														arg3.MoveSpeed = 0
 														arg3.IsActuallySprinting = false
-														-- [fix A_aim_camera] was `valueObject = not valueObject; valueObject.Value = ...` (index boolean every frame,
-														-- original Update never ran). n2 lift: clear JustLanded + zero the sway spring.
+														 
+														 
 														arg3.JustLanded = false
 														local swaySpring = type(arg) == "table" and rawget(arg, "_sway_spring")
 														if swaySpring then
 															swaySpring.Value = Vector2.zero
 														end
 													end
-												end -- K[193] = "table"
+												end  
 											end
-											-- [fix 11-08 C_loadout_cosmetics] C28: the hook always called the original, so vm_update_ue / vm_ue_active had no caller
-											-- (viewmodel disable/offset/chams/arm transparency did nothing). n2: route the local viewmodel through vm_update_ue.
-											-- (The NoBobbing `valueObject = not valueObject` bug a few lines up is fixed by p2_A_aim_camera A2.)
+											 
+											 
+											 
 											if type(arg3) == "table" and type(arg4) == "table" and arg4.IsActive and vm_ue_active() and viewmodel_is_local(arg) then
 												do return vm_update_ue(fn_value_42, arg, arg2, arg3, arg4) end
 											end
@@ -138738,7 +138951,7 @@ end
 												frame.Visible = visible
 												do return r1 end
 											end
-											-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+											 
 											do return end
 										end)
 										CLOSEK(R, 39)
@@ -138757,7 +138970,7 @@ end
 											"EmptyReloadFinish",
 										}, 1, 5, 1, r23)
 										local r49 = false
-										local r50 = R[118][1] -- K[1] = 0
+										local r50 = R[118][1]  
 										local c868 = CELL(R, 118)
 										is_reloading = function(...)
 											local R_1 = {}
@@ -138778,7 +138991,7 @@ end
 												if r2_15 then
 													if type(r3_7) == "number" then
 														if tick() < r3_7 then
-															r2 = c868[6][c868[5]][85] -- K[85] = true
+															r2 = c868[6][c868[5]][85]  
 															break
 														end
 													end
@@ -138819,7 +139032,7 @@ end
 										hub_target = math_floor_precision_b
 										hub_detail = math_floor_precision_b
 										hub_damage = math_floor_precision_b
-										hub_reloading = R[118][13] -- K[13] = false
+										hub_reloading = R[118][13]  
 										hub_attack_since = 0
 										hub_reload_at = 0
 										status_target_name = function(...)
@@ -138835,7 +139048,7 @@ end
 												if instance == LocalPlayer.Character then
 													do return end
 												end
-												-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED): player name, else model name
+												 
 												local plr = game:GetService("Players"):GetPlayerFromCharacter(instance)
 												do return plr and plr.Name or instance.Name end
 											end
@@ -138843,7 +139056,7 @@ end
 												if instance == LocalPlayer.Character then
 													do return end
 												end
-												-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED): player name, else model name
+												 
 												local plr = game:GetService("Players"):GetPlayerFromCharacter(instance)
 												do return plr and plr.Name or instance.Name end
 											end
@@ -138854,7 +139067,7 @@ end
 											if instance == LocalPlayer.Character then
 												do return end
 											end
-											-- [fix 11-07] RECONSTRUCTED (was UNRESOLVED): player name, else model name
+											 
 											local plr = game:GetService("Players"):GetPlayerFromCharacter(instance)
 											do return plr and plr.Name or instance.Name end
 										end
@@ -139020,8 +139233,8 @@ end
 											end
 										end
 										register_drop = function(...)
-											-- [fix G12] n2 62106: classify the drop's children, watch new ones, forget it on Destroying (was UNRESOLVED,
-											-- so drop_health / drop_ammo stayed empty and auto collect never had a target)
+											 
+											 
 											local instance = ...
 											if instance.Name ~= "_drop" then
 												do return end
@@ -139090,7 +139303,7 @@ end
 										R[6](R[7], child_added_c)
 										local c877 = CELL(R, 136)
 										child_added_c = function(...)
-											-- [fix G12] n2 58583: true if a gun's magazine or reserve is below max (the item loop was junk)
+											 
 											local fighter = c877[6][c877[5]]
 											local items = fighter
 											if fighter then
@@ -139187,7 +139400,7 @@ end
 																					local fn_value = aco_ammo_needed
 																					local r2_5 = fn_value()
 																					if not r2_5 then
-																						aco_ammo = c880[6][c880[5]][13] -- K[13] = false
+																						aco_ammo = c880[6][c880[5]][13]  
 																					end
 																				end
 																			end
@@ -139213,7 +139426,7 @@ end
 																		local fn_value_b = aco_ammo_needed
 																		local r2_2 = fn_value_b()
 																		if not r2_2 then
-																			aco_ammo = c880[6][c880[5]][13] -- K[13] = false
+																			aco_ammo = c880[6][c880[5]][13]  
 																		end
 																	end
 																until true
@@ -139278,7 +139491,7 @@ end
 																	continue
 																end
 																pcall(firetouchinterest, part_ref, instance, 0)
-																pcall(firetouchinterest, part_ref, instance, c880[6][c880[5]][68]) -- K[68] = 1
+																pcall(firetouchinterest, part_ref, instance, c880[6][c880[5]][68])  
 																continue
 															end
 															do return end
@@ -139310,7 +139523,7 @@ end
 										child_added_c = Enum.RenderPriority
 										child_added_c = child_added_c.Camera
 										child_added_c = child_added_c.Value
-										R[214](R[215], "\000volt_fov", child_added_c + R[118][68], (NATIVE[11587]({ flags_b, CELL(R, 57) }))) -- K[68] = 1
+										R[214](R[215], "\000volt_fov", child_added_c + R[118][68], (NATIVE[11587]({ flags_b, CELL(R, 57) })))  
 										R[58] = {}
 										R[59] = {}
 										R[60] = {}
@@ -139414,7 +139627,7 @@ end
 											local vG_1
 											if flags_b_ref_237.viewmodel_arm_appearance then
 												do
-													return -- [fix 11-07] (was a self-loop) legacy arm-appearance path (flag has no UI); arm material = vm_arm_override
+													return  
 												end
 											end
 											local fn_value_b = pairs
@@ -139475,7 +139688,7 @@ end
 												end
 												break
 											end
-											table.clear(c891) -- [fix 11-07] (was a self-loop) clear the hidden-parts map, done
+											table.clear(c891)  
 											do return end
 										end
 										refresh_viewmodel_arms = child_added_c
@@ -139559,7 +139772,7 @@ end
 														end
 														local num_b = tonumber(flags_b_ref_238.vm_hand_chams_outline)
 														if not num_b then
-															num_b = c895[6][c895[5]][68] -- K[68] = 1
+															num_b = c895[6][c895[5]][68]  
 														end
 														local occluded
 														repeat
@@ -139690,7 +139903,7 @@ end
 													if items then
 														if not (c897[6][c897[5]][1] < (#items)) then
 															items = items_b
-														end -- K[1] = 0
+														end  
 													else
 														items = items_b
 													end
@@ -139705,17 +139918,17 @@ end
 															end
 														else
 															items = items_b
-														end -- K[1] = 0
+														end  
 													end
 												end
 											else
-												chatSpamMode = c897[6][c897[5]][73] -- K[73] = "custom"
+												chatSpamMode = c897[6][c897[5]][73]  
 												if chatSpamMode ~= "custom" then
 													items = CHAT_SPAM_PACKS[chatSpamMode]
 													if items then
 														if not (c897[6][c897[5]][1] < (#items)) then
 															items = items_b
-														end -- K[1] = 0
+														end  
 													else
 														items = items_b
 													end
@@ -139730,7 +139943,7 @@ end
 															end
 														else
 															items = items_b
-														end -- K[1] = 0
+														end  
 													end
 												end
 											end
@@ -139756,9 +139969,9 @@ end
 											end
 											table.clear(CHAT_SPAM_FILE_PACKS)
 											pcall(function(...)
-												-- [fix A_aim_camera] clean body (n2 lift): the lifted file loop hit a junk path after the first file, so
-												-- Sleepy.gg/chat/*.txt never became chat modes. Each file = one pack (name = file name without .txt,
-												-- items = trimmed non-empty lines); built-in packs keep their names.
+												 
+												 
+												 
 												if not isfolder(CHAT_SPAM_FOLDER) then
 													makefolder(CHAT_SPAM_FOLDER)
 												end
@@ -139811,8 +140024,8 @@ end
 										child_added_c = pcall
 										child_added_c(chat_spam_refresh_modes)
 										child_added_c = function(...)
-											-- [fix A_aim_camera] clean body (n2 lift): the lifted one hit junk register 39 right after
-											-- FindFirstChild("RBXGeneral"), so chat spam never sent anything (swallowed by send_chat_line's pcall).
+											 
+											 
 											local text = ...
 											local tcs = cloneref(game:GetService("TextChatService"))
 											local channel = tcs and tcs:FindFirstChild("TextChannels")
@@ -139837,7 +140050,7 @@ end
 													if not (chat_spam_index2) then
 														chat_spam_index2 = 0
 													end
-													chat_spam_index = ((chat_spam_index2 % (#items)) + c902[6][c902[5]][68]) -- K[68] = 1
+													chat_spam_index = ((chat_spam_index2 % (#items)) + c902[6][c902[5]][68])  
 													random = chat_spam_index
 												end
 												pcall(send_chat, (items[random]))
@@ -140111,7 +140324,7 @@ end
 															pcall(function(...)
 																sound.Loaded:Wait()
 															end)
-														end -- K[1] = 0
+														end  
 														if sound.Parent then
 															if 0 < sound.TimeLength then
 																sound.TimePosition = (sound.TimeLength * r2)
@@ -140121,7 +140334,7 @@ end
 												end
 											else
 												sound:Play()
-											end -- K[1] = 0
+											end  
 											local ended = sound.Ended
 											local connect = ended.Connect
 											connect(ended, function(...)
@@ -140138,7 +140351,7 @@ end
 										play_shoot_sound = child_added_c
 										child_added_c = function(...)
 											if not ((fn_value(3080)) < 4719) then
-												-- [fix 11-07] anti-tamper trap: was an endless loop (freeze); unreachable with the right values
+												 
 												do return end
 											end
 											play_shoot_sound()
@@ -140176,7 +140389,7 @@ end
 										trigger_next_tick = 0
 										trigger_shoot_ready = 0
 										trigger_reaction_ready = 0
-										child_added_c = R[118][1] -- K[1] = 0
+										child_added_c = R[118][1]  
 										trigger_forget_at = child_added_c
 										trigger_current = math_floor_precision_b
 										child_added_c = Random.new
@@ -140194,7 +140407,7 @@ end
 										child_added_c.orbitDelay = 0.5
 										child_added_c = getgenv
 										child_added_c = child_added_c()
-										child_added_c.AntiShieldActive = R[118][13] -- K[13] = false
+										child_added_c.AntiShieldActive = R[118][13]  
 										child_added_c = Color3.fromRGB
 										R[24] = child_added_c(255, 0, 0)
 										R[25] = {}
@@ -140206,7 +140419,7 @@ end
 											"HumanoidRootPart",
 										}, 1, 5, 1, R[25])
 										child_added_c = {}
-										child_added_c[Enum.HumanoidStateType.Freefall] = R[118][85] -- K[85] = true
+										child_added_c[Enum.HumanoidStateType.Freefall] = R[118][85]  
 										child_added_c[Enum.HumanoidStateType.Jumping] = true
 										AIMBOT_AIRBORNE_STATES = child_added_c
 										aimbot_delay_point = math_floor_precision_b
@@ -140256,7 +140469,7 @@ end
 										aimlock_jitter_point = child_added_c
 										child_added_c = NATIVE[11773]({ r242, flags_b })
 										apply_aimlock = child_added_c
-										child_added_c = R[118][13] -- K[13] = false
+										child_added_c = R[118][13]  
 										aimlock_engaged = child_added_c
 										child_added_c = NATIVE[4408]({ flags_b, r64 })
 										aimlock_step = child_added_c
@@ -140298,7 +140511,7 @@ end
 										R[73] = math_floor_precision_b
 										child_added_c = getgenv
 										child_added_c = child_added_c()
-										child_added_c.GradientSpeed = R[118][40] -- K[40] = 2
+										child_added_c.GradientSpeed = R[118][40]  
 										CLOSEK(R, 74)
 										R[74] = math_floor_precision_b
 										DESYNC_TURN_RANGE = 100000
@@ -140312,7 +140525,7 @@ end
 										child_added_c = NATIVE[5055]({})
 										desync_client = child_added_c
 										child_added_c = {}
-										child_added_c.lite = R[118][187] -- K[187] = 3
+										child_added_c.lite = R[118][187]  
 										child_added_c.voidspam = 2
 										child_added_c.v2 = 1
 										ROOT_OWNER_RANK = child_added_c
@@ -140357,7 +140570,7 @@ end
 												value3 = pack(unpack(value2, 1, value2.n))
 												voidspam_track_camera()
 												do
-													return unpack(value3, 1, value3.n) -- [fix 11-07] (both branches were junk) return the original Update results
+													return unpack(value3, 1, value3.n)  
 												end
 											end
 											if not c919[6][c919[5]] then
@@ -140373,7 +140586,7 @@ end
 												value3 = pack(unpack(value2, 1, value2.n))
 												voidspam_track_camera()
 												do
-													return unpack(value3, 1, value3.n) -- [fix 11-07] (both branches were junk) return the original Update results
+													return unpack(value3, 1, value3.n)  
 												end
 											end
 											if not c919[6][c919[5]].Entity then
@@ -140389,7 +140602,7 @@ end
 												value3 = pack(unpack(value2, 1, value2.n))
 												voidspam_track_camera()
 												do
-													return unpack(value3, 1, value3.n) -- [fix 11-07] (both branches were junk) return the original Update results
+													return unpack(value3, 1, value3.n)  
 												end
 											end
 											if not c919[6][c919[5]].Entity.RootPart then
@@ -140405,7 +140618,7 @@ end
 												value3 = pack(unpack(value2, 1, value2.n))
 												voidspam_track_camera()
 												do
-													return unpack(value3, 1, value3.n) -- [fix 11-07] (both branches were junk) return the original Update results
+													return unpack(value3, 1, value3.n)  
 												end
 											end
 											local part = c919[6][c919[5]].Entity.RootPart
@@ -140434,7 +140647,7 @@ end
 											value3 = pack(unpack(value2, 1, value2.n))
 											voidspam_track_camera()
 											do
-												return unpack(value3, 1, value3.n) -- [fix 11-07] (both branches were junk) return the original Update results
+												return unpack(value3, 1, value3.n)  
 											end
 										end
 										CLOSEK(R, 76)
@@ -140463,9 +140676,9 @@ end
 										MANIP_STEP = 1
 										MANIP_SWEEP_BUDGET = 16
 										child_added_c = Vector3.new
-										MANIP_UNDERGROUND_PROBE = child_added_c(R[118][1], R[118][200], 0) -- K[200] = 6; K[1] = 0
+										MANIP_UNDERGROUND_PROBE = child_added_c(R[118][1], R[118][200], 0)  
 										MANIP_UNDERGROUND_RANGE = 300
-										child_added_c = R[118][36] -- K[36] = 0.10000000000000001
+										child_added_c = R[118][36]  
 										MANIP_UNDERGROUND_REFRESH = child_added_c
 										MANIP_REUSE_WINDOW = 0.05
 										MANIP_REUSE_DISTANCE = 1
@@ -140512,7 +140725,7 @@ end
 										R[6] = table.insert
 										R[7] = MANIP_OFFSETS
 										R[3] = Vector3.new
-										R[218] = R[118][1] -- K[1] = 0
+										R[218] = R[118][1]  
 										R[215] = table.pack(R[3](0, r217_13, R[218]))
 										R[6](R[7], unpack(R[215], 1, R[215].n))
 										R[6] = table.insert
@@ -140613,7 +140826,7 @@ end
 									shake = NATIVE[7511]({ CELL(R, 136) })
 									rage_held_item = shake
 									shake = {}
-									shake.Knife = R[118][85] -- K[85] = true
+									shake.Knife = R[118][85]  
 									shake["Glast Shard"] = true
 									RAGE_KNIFE_ITEMS = shake
 									shake = NATIVE[5322]({})
@@ -140653,7 +140866,7 @@ end
 									shake = Vector3.new
 									VOIDSPAM_FEET_RAY = shake(0, -50, 0)
 									shake = CFrame.Angles
-									VOIDSPAM_LIE_FLAT = shake(-1.5707963267948966, 0, R[118][1]) -- K[1] = 0
+									VOIDSPAM_LIE_FLAT = shake(-1.5707963267948966, 0, R[118][1])  
 									CLOSEK(R, 12)
 									parent_e = {}
 									CLOSEK(R, 13)
@@ -140685,7 +140898,7 @@ end
 									voidspam_strike_part = math_floor_precision_b
 									voidspam_shot_origin = math_floor_precision_b
 									voidspam_last_server = math_floor_precision_b
-									shake = R[118][13] -- K[13] = false
+									shake = R[118][13]  
 									voidspam_ready = shake
 									voidspam_settle_at = 0
 									voidspam_fake_hiding = false
@@ -140792,7 +141005,7 @@ end
 									voidspam_head_memory = parent_e
 									shake = {}
 									voidspam_world_parts = shake
-									shake = R[118][1] -- K[1] = 0
+									shake = R[118][1]  
 									voidspam_world_at = shake
 									shake = ipairs
 									R[6] = VOIDSPAM_DANGER_TAGS
@@ -140843,7 +141056,7 @@ end
 											R[6] = R[217].Connect
 											local c1539 = CELL(R, 118)
 											get_instance_added_signal = function(...)
-												voidspam_zones_dirty = c1539[6][c1539[5]][85] -- K[85] = true
+												voidspam_zones_dirty = c1539[6][c1539[5]][85]  
 											end
 											R[6](R[7], get_instance_added_signal)
 											CLOSEK(R, 12)
@@ -140858,7 +141071,7 @@ end
 										R[6] = R[217].Connect
 										local c834 = CELL(R, 118)
 										get_instance_added_signal_b = function(...)
-											voidspam_zones_dirty = c834[6][c834[5]][85] -- K[85] = true
+											voidspam_zones_dirty = c834[6][c834[5]][85]  
 										end
 										R[6](R[7], get_instance_added_signal_b)
 										get_instance_added_signal_b = collection_service
@@ -140882,13 +141095,13 @@ end
 										get_instance_added_signal_b = NATIVE[12461]({})
 										voidspam_safe_cframe = get_instance_added_signal_b
 										VOIDSPAM_WILD_SPEED = 60
-										get_instance_added_signal_b = R[118][118] -- K[118] = 8
+										get_instance_added_signal_b = R[118][118]  
 										VOIDSPAM_WILD_JUMP = get_instance_added_signal_b
-										get_instance_added_signal_b = R[118][36] -- K[36] = 0.10000000000000001
+										get_instance_added_signal_b = R[118][36]  
 										VOIDSPAM_WILD_SAMPLE = get_instance_added_signal_b
 										VOIDSPAM_WILD_HOLD = 1.5
 										vV = 0
-										get_instance_added_signal_b = R[118][172] -- K[172] = 0.5
+										get_instance_added_signal_b = R[118][172]  
 										VOIDSPAM_TRACK_GAP = get_instance_added_signal_b
 										VOIDSPAM_UPRIGHT = 0.9
 										R[219] = {}
@@ -140897,13 +141110,13 @@ end
 										get_instance_added_signal_b = Vector3.new
 										R[221] = get_instance_added_signal_b(-6, 0, 0)
 										get_instance_added_signal_b = Vector3.new
-										R[222] = get_instance_added_signal_b(0, R[118][200], R[118][1]) -- K[1] = 0; K[200] = 6
+										R[222] = get_instance_added_signal_b(0, R[118][200], R[118][1])  
 										get_instance_added_signal_b = Vector3.new
 										R[223] = get_instance_added_signal_b(0, -6, 0)
 										get_instance_added_signal_b = Vector3.new
-										R[224] = get_instance_added_signal_b(0, 0, R[118][200]) -- K[200] = 6
+										R[224] = get_instance_added_signal_b(0, 0, R[118][200])  
 										get_instance_added_signal_b = Vector3.new
-										R[225] = get_instance_added_signal_b(0, R[118][1], -6) -- K[1] = 0
+										R[225] = get_instance_added_signal_b(0, R[118][1], -6)  
 										get_instance_added_signal_b = Vector3.new
 										R[226] = get_instance_added_signal_b(4.25, 0, 4.25)
 										get_instance_added_signal_b = Vector3.new
@@ -140911,7 +141124,7 @@ end
 										get_instance_added_signal_b = Vector3.new
 										CLOSEK(R, 12)
 										R[12] = vV
-										R[228] = get_instance_added_signal_b(-4.25, R[118][1], 4.25) -- K[1] = 0
+										R[228] = get_instance_added_signal_b(-4.25, R[118][1], 4.25)  
 										get_instance_added_signal_b = Vector3.new
 										R[230] = -4.25
 										R[232] = -4.25
@@ -140979,7 +141192,7 @@ end
 										get_instance_added_signal_b = 3465283115
 										vV = get_instance_added_signal_b
 										RAGE_LITE_FAR = 2147483647
-										get_instance_added_signal_b = R[118][137] -- K[137] = 10
+										get_instance_added_signal_b = R[118][137]  
 										RAGE_LITE_EDGE = get_instance_added_signal_b
 										RAGE_LITE_REACH = 500
 										RAGE_LITE_SCAN_BATCH = 16
@@ -141001,7 +141214,7 @@ end
 										RAGE_LITE_KNIFE_LAG_PAD = 0.02
 										RAGE_LITE_KNIFE_SHIFT = 3
 										local rage_lite_knife_sides = {}
-										R[27] = R[118][1] -- K[1] = 0
+										R[27] = R[118][1]  
 										R[28] = 30
 										R[29] = -30
 										R[30] = 60
@@ -141026,9 +141239,9 @@ end
 										RAGE_LITE_KNIFE_SIDES = rage_lite_knife_sides
 										RAGE_LITE_KNIFE_LEAD = 0.1
 										RAGE_LITE_KNIFE_HOLD = 0.1
-										get_instance_added_signal_b = R[118][173] -- K[173] = 0.050000000000000003
+										get_instance_added_signal_b = R[118][173]  
 										RAGE_LITE_KNIFE_MARGIN = get_instance_added_signal_b
-										get_instance_added_signal_b = R[118][173] -- K[173] = 0.050000000000000003
+										get_instance_added_signal_b = R[118][173]  
 										RAGE_LITE_KNIFE_ROTATE = get_instance_added_signal_b
 										RAGE_LITE_KNIFE_EQUIP = 0.5
 										vC = vV
@@ -141049,8 +141262,8 @@ end
 										rage_lite_knife_sides = rage_lite_knife_sides(0, 1.75, 0)
 										RAGE_LITE_UPPER = rage_lite_knife_sides
 										get_instance_added_signal_b = Vector3.new
-										R[28] = R[118][2] -- K[2] = 0.25
-										R[29] = R[118][1] -- K[1] = 0
+										R[28] = R[118][2]  
+										R[29] = R[118][1]  
 										rage_lite_knife_sides = get_instance_added_signal_b
 										rage_lite_knife_sides = rage_lite_knife_sides(0, R[28], R[29])
 										RAGE_LITE_LOWER = rage_lite_knife_sides
@@ -141065,8 +141278,8 @@ end
 										rage_lite_knife_sides = rage_lite_knife_sides(0, R[28], R[29])
 										RAGE_LITE_V2_OFFSET = rage_lite_knife_sides
 										get_instance_added_signal_b = CFrame.new
-										R[27] = R[118][1] -- K[1] = 0
-										R[29] = R[118][187] -- K[187] = 3
+										R[27] = R[118][1]  
+										R[29] = R[118][187]  
 										rage_lite_knife_sides = get_instance_added_signal_b
 										rage_lite_knife_sides = rage_lite_knife_sides(R[27], 0, R[29])
 										RAGE_LITE_BACKSTAB = rage_lite_knife_sides
@@ -141080,11 +141293,11 @@ end
 										RAGE_HIDE_FAKE = "hide with fake pos"
 										R[219] = {}
 										get_instance_added_signal_b = Vector3.new
-										R[220] = get_instance_added_signal_b(R[118][68], R[118][1], 0) -- K[1] = 0; K[68] = 1
+										R[220] = get_instance_added_signal_b(R[118][68], R[118][1], 0)  
 										get_instance_added_signal_b = Vector3.new
-										R[221] = get_instance_added_signal_b(-R[118][68], 0, 0) -- K[68] = 1
+										R[221] = get_instance_added_signal_b(-R[118][68], 0, 0)  
 										get_instance_added_signal_b = Vector3.new
-										R[222] = get_instance_added_signal_b(0, 0, R[118][68]) -- K[68] = 1
+										R[222] = get_instance_added_signal_b(0, 0, R[118][68])  
 										get_instance_added_signal_b = Vector3.new
 										R[223] = get_instance_added_signal_b(0, 0, -1)
 										get_instance_added_signal_b = Vector3.new
@@ -141092,7 +141305,7 @@ end
 										rage_lite_knife_sides = rage_lite_knife_sides(1, 0, 1)
 										R[224] = rage_lite_knife_sides.Unit
 										get_instance_added_signal_b = Vector3.new
-										R[29] = -R[118][68] -- K[68] = 1
+										R[29] = -R[118][68]  
 										rage_lite_knife_sides = get_instance_added_signal_b
 										rage_lite_knife_sides = rage_lite_knife_sides(1, 0, R[29])
 										R[225] = rage_lite_knife_sides.Unit
@@ -141102,7 +141315,7 @@ end
 										rage_lite_knife_sides = rage_lite_knife_sides(R[27], 0, 1)
 										R[226] = rage_lite_knife_sides.Unit
 										get_instance_added_signal_b = Vector3.new
-										R[29] = -R[118][68] -- K[68] = 1
+										R[29] = -R[118][68]  
 										R[27] = -1
 										rage_lite_knife_sides = get_instance_added_signal_b
 										rage_lite_knife_sides = rage_lite_knife_sides(R[27], 0, R[29])
@@ -141110,7 +141323,7 @@ end
 										get_instance_added_signal_b = Vector3.new
 										R[228] = get_instance_added_signal_b(0, 1, 0)
 										get_instance_added_signal_b = Vector3.new
-										R[231] = -R[118][68] -- K[68] = 1
+										R[231] = -R[118][68]  
 										vj = table.pack(get_instance_added_signal_b(0, R[231], 0))
 										table.move({
 											R[220],
@@ -141150,7 +141363,7 @@ end
 										R[13] = {}
 										CLOSEK(R, 14)
 										R[14] = {}
-										rage_lite_knife_sides = R[118][178] -- K[178] = "k"
+										rage_lite_knife_sides = R[118][178]  
 										R[14].__mode = rage_lite_knife_sides
 										CLOSEK(R, 12)
 										R[12] = get_instance_added_signal_b
@@ -141159,17 +141372,17 @@ end
 										R[6].gun_ready = R[12]
 										R[6].gun_hold_until = 0
 										R[6].knife_target = math_floor_precision_b
-										R[6].knife_at = R[118][1] -- K[1] = 0
+										R[6].knife_at = R[118][1]  
 										R[6].held_first = false
-										R[6].knife_side = R[118][68] -- K[68] = 1
+										R[6].knife_side = R[118][68]  
 										R[6].knife_side_model = math_floor_precision_b
 										R[6].knife_filter_model = math_floor_precision_b
-										R[6].knife_hold_until = R[118][1] -- K[1] = 0
+										R[6].knife_hold_until = R[118][1]  
 										R[6].knife_rot_at = 0
 										R[6].knife_plan = math_floor_precision_b
 										R[6].knife_model = math_floor_precision_b
 										R[6].knife_repick_at = 0
-										R[6].knife_burst = R[118][1] -- K[1] = 0
+										R[6].knife_burst = R[118][1]  
 										R[6].knife_next = 0
 										R[6].melee_plan = math_floor_precision_b
 										R[6].melee_model = math_floor_precision_b
@@ -141184,7 +141397,7 @@ end
 										R[13] = {}
 										CLOSEK(R, 14)
 										R[14] = {}
-										R[7] = R[118][178] -- K[178] = "k"
+										R[7] = R[118][178]  
 										R[14].__mode = R[7]
 										CLOSEK(R, 12)
 										R[12] = get_instance_added_signal_b
@@ -141231,7 +141444,7 @@ end
 										table.insert(rage_lite_directions, R[95])
 									end
 									CLOSEK(R, 13)
-									R[13] = R[118][68] -- K[68] = 1
+									R[13] = R[118][68]  
 									CLOSEK(R, 12)
 									CLOSEK(R, 14)
 									R[14] = 0.1
@@ -141246,7 +141459,7 @@ end
 										for i3 = -1, 1, 0.1 do
 											local r28_32 = i3
 											CLOSEK(R, 14)
-											R[14] = R[118][36] -- K[36] = 0.10000000000000001
+											R[14] = R[118][36]  
 											CLOSEK(R, 12)
 											R[12] = -1
 											CLOSEK(R, 13)
@@ -141268,9 +141481,9 @@ end
 													end
 												end
 												R[29] = vG
-												R[3] = r27_32 ~= R[118][1] -- K[1] = 0
+												R[3] = r27_32 ~= R[118][1]  
 												if not R[3] then
-													R[3] = r28_32 ~= R[118][1] -- K[1] = 0
+													R[3] = r28_32 ~= R[118][1]  
 													error("junk path: self-loop at block 28724 (Luraph trap or unlifted path)")
 												end
 												table.insert(rage_lite_directions, Vector3.new(r27_32, r28_32, R[29]).Unit)
@@ -141305,7 +141518,7 @@ end
 									shake = NATIVE[4003]({})
 									rage_lite_random = shake
 									RAGE_TRANSLOCATE = "translocate"
-									shake = R[118][187] -- K[187] = 3
+									shake = R[118][187]  
 									RAGE_TRANSLOCATE_DEPTH = shake
 									RAGE_TRANSLOCATE_SCAN = 2
 									shake = {}
@@ -141344,7 +141557,7 @@ end
 									rage_lite_fire = shake
 									shake = NATIVE[14244]({})
 									rage_lite_camera_data = shake
-									shake = R[118][36] -- K[36] = 0.10000000000000001
+									shake = R[118][36]  
 									RAGE_HOOK_FRESH = shake
 									shake = {}
 									shake.camera = math_floor_precision_b
@@ -141381,7 +141594,7 @@ end
 									shake = NATIVE[7902]({ r77 })
 									rage_lite_glue = shake
 									shake = Vector3.new
-									FAKE_FLOOR_RAY = shake(0, -50, R[118][1]) -- K[1] = 0
+									FAKE_FLOOR_RAY = shake(0, -50, R[118][1])  
 									shake = Vector3.new
 									FAKE_FLOOR_BODY = shake(1.5, 3, 1)
 									FAKE_FLOOR_MARGIN = 0.25
@@ -141392,7 +141605,7 @@ end
 									fake_floor_params = shake
 									shake = fake_floor_params
 									shake.FilterType = Enum.RaycastFilterType.Include
-									shake = R[118][1] -- K[1] = 0
+									shake = R[118][1]  
 									fake_floor_world_at = shake
 									shake = setmetatable
 									CLOSEK(R, 13)
@@ -141437,10 +141650,10 @@ end
 									rage_lite_settle = shake
 									RAGE_COUNTER_SHORT = 12
 									RAGE_COUNTER_MAX = 400
-									shake = R[118][200] -- K[200] = 6
+									shake = R[118][200]  
 									RAGE_COUNTER_PICKS = shake
 									RAGE_COUNTER_CHECKS = 3
-									shake = R[118][36] -- K[36] = 0.10000000000000001
+									shake = R[118][36]  
 									RAGE_COUNTER_MEMO = shake
 									RAGE_COUNTER_STILL = 0.5
 									shake = {}
@@ -141459,7 +141672,7 @@ end
 									CLOSEK(R, 12)
 									parent_e = parent_e(R[13], R[14])
 									rage_counter_seen = parent_e
-									shake = R[118][13] -- K[13] = false
+									shake = R[118][13]  
 									voidspam_countering = shake
 									shake = RaycastParams.new
 									shake = shake()
@@ -141499,7 +141712,7 @@ end
 									shake = NATIVE[6781]({})
 									rage_lite_knife_pick = shake
 									shake = Vector3.new
-									RAGE_CUSTOM_FORWARD = shake(0, 0, -R[118][68]) -- K[68] = 1
+									RAGE_CUSTOM_FORWARD = shake(0, 0, -R[118][68])  
 									RAGE_OFFSET_RANDOM_REACH = 3
 									shake = {}
 									R[26] = {}
@@ -141622,8 +141835,8 @@ end
 										while true do
 											R[98] = S1.t510019
 											R[3] = anti_subspace_track
-											-- [fix G24] startup loop body: anti_subspace_track(mine) for each tagged tripmine, then the next one
-											-- (was a self-loop cut: main died when a SubspaceTripmine existed at load)
+											 
+											 
 											R[3](R[98])
 											S1.t510017, S1.t510018, S1.t510019 = vG()
 											if not S1.t510017 then
@@ -141642,11 +141855,11 @@ end
 										rage_lite_step = NATIVE[16226]({ CELL(R, 136), flags_b })
 										R[3] = r119.Heartbeat
 										R[3].Connect(R[3], rage_lite_step)
-										ZOMBIE_AUTO_TICK = R[118][2] -- K[2] = 0.25
-										ZOMBIE_AUTO_CLEAR = R[118][68] -- K[68] = 1
+										ZOMBIE_AUTO_TICK = R[118][2]  
+										ZOMBIE_AUTO_CLEAR = R[118][68]  
 										ZOMBIE_AUTO_RETRY = 2
 										R[3] = Vector3.new
-										R[27] = R[118][1] -- K[1] = 0
+										R[27] = R[118][1]  
 										ZOMBIE_AUTO_LIFT = R[3](R[27], 3.5, 0)
 										shake = zombie_auto
 									end
@@ -141692,8 +141905,8 @@ end
 										local ui_lock_b = {}
 										ui_lock_b.rules = {}
 										ui_lock_b.state = {}
-										ui_lock_b.next_at = R[118][1] -- K[1] = 0
-										ui_lock_b.guarded = R[118][13] -- K[13] = false
+										ui_lock_b.next_at = R[118][1]  
+										ui_lock_b.guarded = R[118][13]  
 										ui_lock = ui_lock_b
 										ui_lock_copy = NATIVE[11297]({})
 										ui_lock_label = NATIVE[4364]({})
@@ -141858,7 +142071,7 @@ end
 										R[230] = table.pack(R[230](R[231], "HttpService"))
 										R[3] = R[6](unpack(R[230], 1, R[230].n))
 										R[230] = R[3].GenerateGUID(R[3], false)
-										R[231] = Enum.RenderPriority.Camera.Value - R[118][68] -- K[68] = 1
+										R[231] = Enum.RenderPriority.Camera.Value - R[118][68]  
 										local c767 = CELL(R, 76)
 										local fn_value_47 = r79
 										R[228](R[229], R[230], R[231], function(...)
@@ -141875,7 +142088,7 @@ end
 											end
 										end)
 										voidspam_step = NATIVE[2143]({ CELL(R, 74), flags_b, r79, r78 })
-										CIRCLE_PICKER_DEFAULT = Color3.new(R[118][68], 1, 1) -- K[68] = 1
+										CIRCLE_PICKER_DEFAULT = Color3.new(R[118][68], 1, 1)  
 										R[3] = {}
 										R[3].HitboxBody = true
 										CLOSEK(R, 12)
@@ -141887,7 +142100,7 @@ end
 										vV = R[12]
 										R[3].HitboxHead = true
 										R[3].HitboxBodySmall = true
-										R[3].HitboxHeadSmall = R[118][85] -- K[85] = true
+										R[3].HitboxHeadSmall = R[118][85]  
 										R[3].PhysicalHitboxHead = true
 										R[3].FakeMass = true
 										SILENT_CLOSEST_SKIP = R[3]
@@ -141905,7 +142118,7 @@ end
 										GRENADE_STEP = 0.05
 										grenade_patches = {}
 										grenade_explode_impact = false
-										grenade_explode_throw = R[118][13] -- K[13] = false
+										grenade_explode_throw = R[118][13]  
 										gun_mod_constant_index = NATIVE[13992]({})
 										gun_mod_add_patch = NATIVE[9191]({})
 										apply_grenade_options = NATIVE[2586]({})
@@ -142020,7 +142233,7 @@ end
 														local last_args = trajectory_visual._last_args
 														local r10
 														if last_args then
-															r10 = trajectory_visual._last_args[c735[6][c735[5]][38]] -- K[38] = 4
+															r10 = trajectory_visual._last_args[c735[6][c735[5]][38]]  
 															if not (r10) then
 																r10 = GRENADE_STEP
 															end
@@ -142096,10 +142309,10 @@ end
 												equipped_item = c1106[6][c1106[5]].EquippedItem
 											end
 											local result2 = rage_is_knife(equipped_item)
-											-- [fix silent_aim] rest of the body restored from the n2 lift (proto P7664, same prefix as this build's P2092):
-											-- the 11-07 guess ignored the tp v2 range x/y/z + random min/max sliders
+											 
+											 
 											if anti_shield_active and not result2 then
-												-- riot shield in the way, gun: fixed spot under / beside the target
+												 
 												local offset = arg2 and CFrame.new(-1, -4.8, -2) or CFrame.new(-5, -4.8, -3)
 												do return CFrame.new((part.CFrame * offset).Position, part.Position) end
 											end
@@ -142166,10 +142379,10 @@ end
 											local object = {}
 											object._raycastParams = RaycastParams.new()
 											setmetatable(object, index_b)._raycastParams.FilterType = Enum.RaycastFilterType.Include
-											-- [fix silent_aim] original body (n2 lift proto P1249): self:_hookStartShooting(); install_visual_tracers().
-											-- The 11-07 rebuild also hooked ClientItem._Recoil + Melee._ImpactMarkerSlash (not in the original: two extra game hooks that
-											-- ran the shot redirect on random stack tables) and never installed the "visualize" tracer redirect.
-											-- install_visual_tracers() now runs from the Heartbeat loop once "visualize" is on (same hook, only when used).
+											 
+											 
+											 
+											 
 											if type(c_sa_gun) ~= "table" or type(c_sa_gun.StartShooting) ~= "function" then
 												object._shooting_hooked = false
 												do return object end
@@ -142178,7 +142391,7 @@ end
 											if not ok then
 												warn("[sleepy] silent aim _hookStartShooting: " .. tostring(err))
 											end
-											-- counted as hooked even after an error: a second _hookStartShooting would wrap the redirect in itself
+											 
 											object._shooting_hooked = true
 											do return object end
 										end
@@ -142197,7 +142410,7 @@ end
 												local vj_2
 												local r9 = table.pack(...)
 												local getstack = debug.getstack
-												local r11_6 = c1112[6][c1112[5]][187] -- K[187] = 3
+												local r11_6 = c1112[6][c1112[5]][187]  
 												local r4_2
 												local r3_2
 												local r2_3
@@ -142206,7 +142419,7 @@ end
 													local value_ref = value
 													if typeof(value_ref) ~= c1112[6][c1112[5]][193] then
 														continue
-													end -- K[193] = "table"
+													end  
 													local fn_value = rawget
 													local char = utf8.char
 													local r13 = table.pack(char(0))
@@ -142373,7 +142586,7 @@ end
 																			break
 																		end
 																	end
-																end -- K[31] = 100
+																end  
 																local position_b
 																repeat
 																	do
@@ -142399,7 +142612,7 @@ end
 																				if not (num_b < c1123[6][c1123[5]][68]) then
 																					loop_exit_2 = 1
 																					break
-																				end -- K[68] = 1
+																				end  
 																				local fn_value_c = Vector3.new
 																				local r6_10 = v2_tp_pos.X
 																				local r7_7 = position.Y
@@ -142408,7 +142621,7 @@ end
 																				local magnitude = (r5_5 - position).Magnitude
 																				if c1123[6][c1123[5]][172] < magnitude then
 																					position_b = r5_5
-																				end -- K[172] = 0.5
+																				end  
 																				loop_exit_2 = 1
 																				break
 																			end
@@ -142443,8 +142656,8 @@ end
 										shake = flags_b.silent_aim_enabled
 									end
 									if shake then
-										-- [fix silent_aim] was a junk self-loop: silent aim already on while loading (autoload) -> install now
-										-- (n2 lift block 33592: getgenv().InstallSilentAim(); pc = 33296 == this build's 21243 Gun._Recoil check)
+										 
+										 
 										R[3] = getgenv().InstallSilentAim
 										if R[3] then
 											pcall(R[3])
@@ -142475,7 +142688,7 @@ end
 													num_b = 1
 												end
 												do
-													return fn_value_49(arg, ((num_b * num) / c771[6][c771[5]][31])) -- K[31] = 100
+													return fn_value_49(arg, ((num_b * num) / c771[6][c771[5]][31]))  
 												end
 											end
 											gun._Recoil = R[6]
@@ -142540,8 +142753,8 @@ end
 												if u2.faster_reload then
 													if pack[1] then
 														do
-															-- [fix 11-08 B_gunmods_esp] faster reload: spawned body P3264 was never lifted in n3; n2 body (linked 41987-42050):
-															-- once Ammo rises (5 s timeout) swap to another slot and back = reload cancel; busy flag for the ragebot / NATIVE[7511]
+															 
+															 
 															local faster_reload_item_b = arg
 															local fighter = faster_reload_item_b and faster_reload_item_b.ClientFighter
 															if fighter and fighter.IsLocalPlayer then
@@ -142590,7 +142803,7 @@ end
 													end
 												end
 												do
-													return table.unpack(pack, c832[6][c832[5]][68], pack.n) -- K[68] = 1
+													return table.unpack(pack, c832[6][c832[5]][68], pack.n)  
 												end
 											end
 										end
@@ -142659,8 +142872,8 @@ end
 														key_w = table.pack(unpack(keyW, 1, keyW.n))
 													else
 														false_ = false
-														-- [fix 11-08 sound_indicators] lost branch (n2 lift): "change sound" queues the picked shoot sound (flush_queued_sounds
-														-- plays it next frame through ue_play_shoot_sound) and mutes the game's own shot sound below
+														 
+														 
 														if flags_b_ref_258.shoot_sound_change then
 															shoot_sound_pending = (tonumber(shoot_sound_pending) or 0) + 1
 															false_ = true
@@ -142687,12 +142900,12 @@ end
 														pcall(function(...)
 															if c1028[c1027[6][c1027[5]][68]]:IsA("Sound") then
 																c1028[1].Volume = 0
-															end -- K[68] = 1
+															end  
 														end)
-													end -- K[68] = 1
+													end  
 												end
 												do
-													return table.unpack(list, c1027[6][c1027[5]][68], list.n) -- K[68] = 1
+													return table.unpack(list, c1027[6][c1027[5]][68], list.n)  
 												end
 											end
 										end
@@ -142703,14 +142916,14 @@ end
 										local c732 = CELL(R, 118)
 										local fn_value_52 = R[29]
 										gun._Tracers = function(...)
-											-- [fix 11-08 tracers] Gun._Tracers(self, shot, ...) hook, rebuilt from the n2 lift of the same hub (build 0024):
-											-- own shot + custom tracers on -> one combat_events.shot:Fire(start, hit, multi) per shot.RaycastResults entry
-											-- (start = result.StartPosition or the viewmodel muzzle, hit = silent aim / ragebot target part or result.Position,
-											-- multi = more than one ray, so ue_tracer_fire skips its 0.01 s debounce for shotgun pellets) and no game tracer.
-											-- pre_close had error("UNRESOLVED ...") here: it was thrown inside the game's fire code, so every shot died while
-											-- tracers were on. The 11-07 guess read the wrong arguments (arg2 as start, arg3 as hits) and never drew.
-											-- Everything that reads the shot data is pcall'd; on any failure the game's own tracer runs instead, so the
-											-- shot path never sees an error from this hook. Drawing itself runs in the combat_signal handler (own pcall).
+											 
+											 
+											 
+											 
+											 
+											 
+											 
+											 
 											local arg, arg2 = ...
 											local flag = false
 											pcall(function()
@@ -142864,8 +143077,8 @@ end
 											arg, instance = ...
 											hub_damage = math.floor((arg + 0.5))
 											show_hitmarker()
-											-- [fix A_aim_camera] also record the kill credit for chat spam trigger "after target dead" (the death watch
-											-- needs it); play_event_sound still checks kill_sound_enabled itself, so no kill sound is added
+											 
+											 
 											if flags_b_ref_263.kill_sound_enabled or (chat_spam_on_kill and chat_spam_on_kill()) then
 												local hit_player = resolve_hit_player(instance)
 												if hit_player then
@@ -142873,13 +143086,13 @@ end
 												end
 											end
 											if flags_b_ref_263.world_marker_enabled then
-												hit_effect_scan_until = ((os.clock()) + c1034[6][c1034[5]][167]) -- K[167] = 0.59999999999999998
+												hit_effect_scan_until = ((os.clock()) + c1034[6][c1034[5]][167])  
 											end
 											if not flags_b_ref_263.hit_notifications_enabled then
 												do return end
 											end
-											-- [fix 11-08 sound_indicators] RECONSTRUCTED (n2 lift; was `getfenv()[None].Parent` + junk error on every hit):
-											-- menu notification "{NAME} {DMG} ..." for hit_notify_duration seconds
+											 
+											 
 											if instance and instance.Parent then
 												set_identity(3)
 												pcall(function(...)
@@ -142889,7 +143102,7 @@ end
 														lifetime = tonumber(flags_b_ref_263.hit_notify_duration) or 1.3,
 													})
 												end)
-												set_identity(c1034[6][c1034[5]][118]) -- K[118] = 8
+												set_identity(c1034[6][c1034[5]][118])  
 											end
 										end)
 										R[230] = R[122]
@@ -142956,8 +143169,8 @@ end
 													local old_damage_effect_b = getfenv().old_damage_effect
 													do return old_damage_effect_b(r15, r16, r17) end
 												end
-												-- [fix 11-08 sound_indicators] was an UNRESOLVED error thrown inside the game's DamageEffect on every hit while
-												-- "disable hit marker" was on. n2 lift / the other damage branches: keep the game's hitmarker sound, skip the marker visual
+												 
+												 
 												local self_, data, extra = r15, r16, r17
 												pcall(function(...)
 													self_.Mouse.ItemInterface.ClientItem.ViewModel:PlayHitmarkerSound(data[utf8.char(1)], extra)
@@ -143128,7 +143341,7 @@ end
 										end
 										CLOSEK(R, 12)
 										R[12] = VM[63]
-										R[6] = R[3](R[232], R[233], (R[12](R[7]))) -- [fix G-extra] same as the Katana hook: c1060 must hold the FlashbangEffect original
+										R[6] = R[3](R[232], R[233], (R[12](R[7])))  
 										R[3] = gameplay_utility.GetSmokeCloudsInSphere
 										local flags_b_ref_269 = flags_b
 										local fn_value_54 = R[3]
@@ -143136,8 +143349,8 @@ end
 										R[12] = function(...)
 											local arg = ...
 											local list = table.pack(select(2, ...))
-											-- [fix A_aim_camera] AntiSmoke branch restored (n2 lift): the lift dropped it, the flag was never read.
-											-- While on: remove every smoke cloud and report none, so smoke never blocks vision.
+											 
+											 
 											if flags_b_ref_269.AntiSmoke then
 												if collection_service then
 													for _, value in collection_service:GetTagged("SmokeCloud") do
@@ -143226,7 +143439,7 @@ end
 													do return fn_value_55(arg, arg2) end
 												end
 												R[231] = R[3](R[232], R[233], (VM[63](R[7])))
-												-- [fix 11-08 B_gunmods_esp] no CLOSEK here: it froze the hook cell c1087 at nil, so every Katana StartAiming called nil
+												 
 												fn_value_55 = R[231]
 											end
 										end
@@ -143237,7 +143450,7 @@ end
 									R[6] = await_child
 									shake = await_child
 									R[26] = shake(instance_b, "Modules", 5)
-									R[26] = R[7](R[6](R[26], "Items", 5), "Knife", R[118][85], 5) -- K[85] = true
+									R[26] = R[7](R[6](R[26], "Items", 5), "Knife", R[118][85], 5)  
 									if R[26] then
 										R[3] = R[26].StartAiming
 										if R[3] then
@@ -143293,8 +143506,8 @@ end
 															end
 														end
 													end
-													-- [fix 11-08 B_gunmods_esp] always backstab: branch lost by the n3 lift (n2 P8255). c730 = local ClientFighter cell.
-													-- turn the server-side camera behind the target under the crosshair before the knife swing (same calls as the ragebot knife)
+													 
+													 
 													if not arg2 and flags_b_ref_270.exploits_always_backstab then
 														pcall(function()
 															local fighter = arg and arg.ClientFighter
@@ -143326,7 +143539,7 @@ end
 															end
 														end)
 													end
-													-- [fix 11-07] StartAiming hook must call the original; was an endless loop (froze on every aim)
+													 
 													do return rage_backstab_old(...) end
 												end
 												R[7] = VM[63]
@@ -143566,8 +143779,8 @@ end
 											misc_require = NATIVE[14548]({ instance_b })
 											R[228] = misc_require("Modules", "ClientReplicatedClasses", "ClientDuel", "DuelInterface", "FinalResults", "Winners")
 											R[26] = misc_require("Modules", "ClientReplicatedClasses", "ClientDuel", "DuelInterface", "FinalResults", "Buttons")
-											-- [sleepy] were unlifted junk paths (blocks 20639, 28374): the original is `Winners and Winners.IsFinished`
-											-- and `Buttons and character_constant(Buttons._UpdateButtonStates, "IsFinished")`
+											 
+											 
 											local is_finished = R[228] and R[228].IsFinished
 											repeat
 												if R[26] then
@@ -143664,7 +143877,7 @@ end
 													end
 													do return noclip end
 												end, (NATIVE[1864]({ flags_b, user_input_service })))
-												full_auto_ui_click = R[118][13] -- K[13] = false
+												full_auto_ui_click = R[118][13]  
 												R[3] = user_input_service.InputBegan
 												R[3].Connect(R[3], function(...)
 													local arg, input
@@ -143702,7 +143915,7 @@ end
 															frame_b.Name = "\000"
 															frame_b.BackgroundTransparency = 1
 															frame_b.BorderSizePixel = 0
-															frame_b.Size = UDim2.fromScale(c1081[6][c1081[5]][68], 1) -- K[68] = 1
+															frame_b.Size = UDim2.fromScale(c1081[6][c1081[5]][68], 1)  
 															frame_b.Active = true
 															frame_b.Visible = false
 															frame_b.Parent = screen_gui
@@ -143721,7 +143934,7 @@ end
 													if not (IsMobileDevice) then
 														local focus_shield2 = focus_shield
 														focus_shield2.token = (focus_shield2.token + 1)
-														focus_shield_frame().Visible = c1082[6][c1082[5]][85] -- K[85] = true
+														focus_shield_frame().Visible = c1082[6][c1082[5]][85]  
 													end
 												end)
 												R[3] = user_input_service.WindowFocused
@@ -143733,7 +143946,7 @@ end
 													if not ((not frame)) then
 														if frame.Visible then
 															local focus_shield2 = focus_shield
-															focus_shield2.token = (focus_shield2.token + c1083[6][c1083[5]][68]) -- K[68] = 1
+															focus_shield2.token = (focus_shield2.token + c1083[6][c1083[5]][68])  
 															local token = focus_shield.token
 															task.delay(0.3, function(...)
 																while true do
@@ -143746,7 +143959,7 @@ end
 																	task.wait()
 																	continue
 																end
-																frame.Visible = c1083[6][c1083[5]][13] -- K[13] = false
+																frame.Visible = c1083[6][c1083[5]][13]  
 															end)
 														end
 													end
