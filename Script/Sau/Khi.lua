@@ -35,6 +35,7 @@ local function sleepy_install_error_capture()
     local buffer = {}
     local active = false
     local flushId = 0
+    local seenReports = {}
 
     local function append_message(message)
         if #buffer >= 80 then
@@ -44,10 +45,34 @@ local function sleepy_install_error_capture()
     end
 
     local function copy_report()
+        local body = table.concat(buffer, "\n")
+        local sourceHint = ""
+        if string.find(body, "[KHI ClientItem Guard]", 1, true)
+            or string.find(body, "KHI_Ragebot_Engine:55178", 1, true) then
+            sourceHint = "\n\n[Source map] ClientItem.Input wrapper -> optional applyInfoOptions(self) path for FastShoot/FireRate ItemModifiers."
+        elseif string.find(body, "[KHI ReplicateHook]", 1, true)
+            or string.find(body, "KHI_Ragebot_Engine:36322", 1, true) then
+            sourceHint = "\n\n[Source map] ReplicatedController._ObjectChanged wrapper -> event handler dispatch and forwarding of packed arguments to the original game method."
+        end
+        local prior = seenReports[body]
+        if prior ~= nil then
+            prior.count = prior.count + 1
+            prior.lastSeen = os.clock()
+            if type(env.__SleepyRuntimeErrorCounts) ~= "table" then env.__SleepyRuntimeErrorCounts = {} end
+            env.__SleepyRuntimeErrorCounts[body] = prior.count
+            env.__SleepyLastRuntimeError = "[Sleepy runtime diagnostic]\nDuplicate report suppressed. Occurrences=" .. tostring(prior.count) .. "\n\n" .. body .. sourceHint
+            active = false
+            table.clear(buffer)
+            return
+        end
+        seenReports[body] = { count = 1, lastSeen = os.clock() }
         local report = "[Sleepy runtime diagnostic]\n"
-            .. "Captured at clock=" .. tostring(os.clock()) .. "\n\n"
-            .. table.concat(buffer, "\n")
+            .. "Captured at clock=" .. tostring(os.clock()) .. "\n"
+            .. "Occurrences=1\n\n"
+            .. body .. sourceHint
         env.__SleepyLastRuntimeError = report
+        if type(env.__SleepyRuntimeErrorCounts) ~= "table" then env.__SleepyRuntimeErrorCounts = {} end
+        env.__SleepyRuntimeErrorCounts[body] = 1
 
         local copyFn
         pcall(function()
@@ -117,7 +142,6 @@ local function sleepy_install_error_capture()
             or string.find(line, "Attempt to get Signal::1", 1, true) ~= nil
             or string.find(line, "ReplicatedStorage not found in fetchMethod", 1, true) ~= nil
             or string.find(line, "Failed to find constant in 'PlayAnimation'", 1, true) ~= nil
-            or string.find(line, "[KHI Ragebot Debug]", 1, true) ~= nil
             or string.find(line, "[KHI Ragebot Error]", 1, true) ~= nil
             or string.find(line, "[KHI ClientItem Guard]", 1, true) ~= nil
 
@@ -36444,10 +36468,13 @@ local v121 = v117.decode(arg4)
 if v121 == nil then
 return coroutine.wrap(v119)(arg2, arg3, arg4, ...)
 end
-local tbl18 = { Block = false, ObjectId = arg3, EnumName = v121, Args = table.pack(...) }
-local v122 = getthreadidentity()
-setthreadidentity(8)
-
+local originalArgs = table.pack(...)
+local tbl18 = { Block = false, ObjectId = arg3, EnumName = v121, Args = originalArgs }
+local v122 = nil
+local identityReadOk, identityValue = pcall(getthreadidentity)
+if identityReadOk then v122 = identityValue end
+local identitySetOk, identitySetError = pcall(setthreadidentity, 8)
+local handlerOk, handlerError = xpcall(function()
 for _, v123 in v120, nil, nil do
 if v123.Enabled and v123.Handler then
 v123.Handler(tbl18)
@@ -36457,19 +36484,52 @@ end
 else
 continue
 end
-
 break
 end
-
-setthreadidentity(v122)
+end, function(problem)
+if debug and type(debug.traceback) == "function" then
+return debug.traceback(tostring(problem), 2)
+end
+return tostring(problem)
+end)
+if identityReadOk and v122 ~= nil then
+local identityRestoreOk, identityRestoreError = pcall(setthreadidentity, v122)
+if not identityRestoreOk then
+pcall(warn, "[KHI ReplicateHook] thread identity restore failed: " .. tostring(identityRestoreError))
+end
+end
+if not identitySetOk then
+pcall(warn, "[KHI ReplicateHook] could not set handler identity: " .. tostring(identitySetError))
+end
+if not handlerOk then
+pcall(warn, "[KHI ReplicateHook] handler failed; original replication will continue: " .. tostring(handlerError))
+tbl18.Block = false
+tbl18.Args = originalArgs
+end
 if tbl18.Block then
 return
 end
 local args = tbl18.Args
+if type(args) ~= "table" then args = originalArgs end
 local v123 = unpack
 local v124 = v86[63]
-local n = args.n
-return coroutine.wrap(v119)(arg2, arg3, arg4, v123(args, v124, n))
+local n = tonumber(args.n)
+if n == nil or n < 0 or n % 1 ~= 0 then n = #args end
+local forwardOk, forwardResult = xpcall(function()
+return table.pack(coroutine.wrap(v119)(arg2, arg3, arg4, v123(args, v124, n)))
+end, function(problem)
+if debug and type(debug.traceback) == "function" then
+return debug.traceback(tostring(problem), 2)
+end
+return tostring(problem)
+end)
+if not forwardOk then
+local argTypes = {}
+for i = 1, math.min(n, 8) do argTypes[i] = type(args[i]) end
+pcall(warn, "[KHI ReplicateHook] original _ObjectChanged failed; objectId=" .. tostring(arg3) .. " enum=" .. tostring(v121) .. " argCount=" .. tostring(n) .. " argTypes=" .. table.concat(argTypes, ",") .. " error=" .. tostring(forwardResult))
+error(forwardResult, 0)
+end
+return v123(forwardResult, 1, forwardResult.n)
 end)
 
 arg._restore = { Method = v119 }
@@ -55324,7 +55384,22 @@ if st.wrapped.ClientInput == nil and type(R.ClientItem.Input) == "function" then
 st.orig.ClientInput = R.ClientItem.Input
 R.ClientItem.Input = function(self, input, ...)
 local localItem = isLocalItem(self)
-if hasInfoOpts() and localItem then applyInfoOptions(self) end
+if hasInfoOpts() and localItem then
+local okInfo, infoError = xpcall(function()
+applyInfoOptions(self)
+end, function(problem)
+if debug and type(debug.traceback) == "function" then
+return debug.traceback(tostring(problem), 2)
+end
+return tostring(problem)
+end)
+if okInfo then
+st.lastInfoApplyError = nil
+elseif st.lastInfoApplyError ~= tostring(infoError) then
+st.lastInfoApplyError = tostring(infoError)
+pcall(warn, "[KHI ClientItem Guard] applyInfoOptions(self) failed; original input will continue: " .. tostring(infoError))
+end
+end
 local result = { st.orig.ClientInput(self, input, ...) }
 local F = flags()
 if st.enabled and F.fullAuto and input == "StartShooting" and localItem then startFullAuto(self, input) end
@@ -70941,7 +71016,7 @@ local tbl21 = {
 ["\5"] = 3.1415926535897931,
 }
 
-local tbl22 = { ["\0"] = 0, ["\1"] = 1, ["\2"] = v86[186], ["\3"] = v86[186], ["\4"] = 0, ["\5"] = 0 }
+local tbl22 = { ["\0"] = 0, ["\1"] = 0, ["\2"] = 0, ["\3"] = 0, ["\4"] = 0, ["\5"] = 0 }
 local index2 = {}
 index2.__index = index2
 
@@ -71010,7 +71085,7 @@ local targetPosition = targetRoot and targetRoot.Position or Vector3.zero
 local hitboxAnchorPosition = hitboxHead.Position
 local distance = (targetPosition - localPosition).Magnitude
 local rootDistanceValid = targetRoot ~= nil and arg5 ~= nil
-pcall(warn, "[KHI Ragebot Debug] target=" .. targetName .. " weapon=" .. tostring(arg4.Name) .. " worldDistance=" .. (rootDistanceValid and string.format("%.2f", distance) or "unavailable") .. " raycast=" .. tostring(arg4.IsRaycast) .. " requests=" .. tostring(before) .. "->" .. tostring(arg4.ShotRequestCount) .. " localRoot=" .. tostring(localPosition) .. " targetRoot=" .. tostring(targetPosition) .. " fakeHitboxAnchor=" .. tostring(hitboxAnchorPosition) .. " hitLocal=0, 1, 0")
+pcall(warn, "[KHI Ragebot Debug] target=" .. targetName .. " weapon=" .. tostring(arg4.Name) .. " worldDistance=" .. (rootDistanceValid and string.format("%.2f", distance) or "unavailable") .. " raycast=" .. tostring(arg4.IsRaycast) .. " requests=" .. tostring(before) .. "->" .. tostring(arg4.ShotRequestCount) .. " localRoot=" .. tostring(localPosition) .. " targetRoot=" .. tostring(targetPosition) .. " fakeHitboxAnchor=" .. tostring(hitboxAnchorPosition) .. " hitLocal=0, 0, 0")
 end
 end
 end
