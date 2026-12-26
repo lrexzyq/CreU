@@ -22167,7 +22167,7 @@ return bd.c
 end
 end
 do
-local function fn35()local I= tbl17 .i().atomic; tbl17 .aZ();local W,N,P= tbl17 .aU(), tbl17 .aW(), tbl17 .aY();return{Aimbot=W.buildConfig(),SilentAim=N.buildConfig(),Triggerbot=P.buildConfig(),Ragebot={KnifeMode="Crefy",Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false},Stability=0.15,ShootFrames=1,PrioritizeHackers=false,TargetPriority="Default",AimOffset="Body",InWallAI={Enabled=true,SampleInterval=0.15,MaxWalls=48},Detector={Enabled=true,Delay=0.50,Wait=0.75},AimDirection="Part",VoidSpam={Enabled=false,Attack=0.1,Hide=0.25},Weapons={Priority=I({"Primary","Secondary","Melee"}),Enabled={Primary=true,Secondary=true,Melee=true},OnEmpty="SwapOrReload"},Evasion={Mode="Random",Random={AnchorFromCharacter=false,BaseRadius=100,RadiusRandomFactor=0.5},ProjectileBreaker={DepthForward={Min=0,Max=4},DepthForwardFrequency=5,DepthUp={Min=0,Max=5.5},DepthUpFrequency=5,RepositionInterval=0.3,FallbackAnchorFromCharacter=false,FallbackBaseRadius=100,FallbackRadiusRandomFactor=0.5},Translocate={Offset=-5}},UtilizeHealthLead=false},RagebotHud={Enabled=true,ShowStatus=true,ShowTarget=true,ShowAmmo=true,ShowDeflect=true,ShowWallInfo=true,Anchor="Target",OffsetX=0,OffsetY=40,TextSize=14,Scale=1},Underground={Enabled=false},Flickbot={Enabled=false,Keybind={State=false,Kind="Hold",Bind=nil,ShowInList=true,Invisible=false},Shoot=false,ShotDelay=0,Cooldown=250,FlickDuration=110,Curvature=12,Humanness=30}};end
+local function fn35()local I= tbl17 .i().atomic; tbl17 .aZ();local W,N,P= tbl17 .aU(), tbl17 .aW(), tbl17 .aY();return{Aimbot=W.buildConfig(),SilentAim=N.buildConfig(),Triggerbot=P.buildConfig(),Ragebot={KnifeMode="Crefy",Enabled=false,Keybind={State=false,Kind="Always",Bind=nil,ShowInList=true,Invisible=false},Stability=0.15,ShootFrames=1,PrioritizeHackers=false,TargetPriority="Default",AimOffset="Body",HeadOffset=1.5,InWallAI={Enabled=true,SampleInterval=0.15,MaxWalls=48},Detector={Enabled=true,Delay=0.50,Wait=0.75},AimDirection="Part",VoidSpam={Enabled=false,Attack=0.1,Hide=0.25},Weapons={Priority=I({"Primary","Secondary","Melee"}),Enabled={Primary=true,Secondary=true,Melee=true},OnEmpty="SwapOrReload"},Evasion={Mode="Random",Random={AnchorFromCharacter=false,BaseRadius=100,RadiusRandomFactor=0.5},ProjectileBreaker={DepthForward={Min=0,Max=4},DepthForwardFrequency=5,DepthUp={Min=0,Max=5.5},DepthUpFrequency=5,RepositionInterval=0.3,FallbackAnchorFromCharacter=false,FallbackBaseRadius=100,FallbackRadiusRandomFactor=0.5},Translocate={Offset=-5}},UtilizeHealthLead=false},RagebotHud={Enabled=true,ShowStatus=true,ShowTarget=true,ShowAmmo=true,ShowDeflect=true,ShowWallInfo=true,Anchor="Target",OffsetX=0,OffsetY=40,TextSize=14,Scale=1},Underground={Enabled=false},Flickbot={Enabled=false,Keybind={State=false,Kind="Hold",Bind=nil,ShowInList=true,Invisible=false},Shoot=false,ShotDelay=0,Cooldown=250,FlickDuration=110,Curvature=12,Humanness=30}};end
 
 tbl17.be = function()
 local be = tbl17.cache.be
@@ -30157,7 +30157,9 @@ arg.ItemInterface:Destroy()
 end
 
 local function pendingAmmoNumber(value)
-return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge and value >= 0
+-- Positive infinity is a valid unlimited-ammo sentinel. Keep rejecting NaN,
+-- negative infinity and negative values so normal depletion math stays safe.
+return type(value) == "number" and value == value and value ~= -math.huge and value >= 0
 end
 
 local function syncPendingShotSummary(item)
@@ -30421,15 +30423,15 @@ index2.GetExpectedAmmoAfterPendingShots = function(arg)
 local reconciled = arg:_ReconcilePendingShots(os.clock())
 if reconciled ~= true then
 local okAmmo, currentAmmo = pcall(arg.GetAmmo, arg)
-if okAmmo and type(currentAmmo) == "number" and currentAmmo == currentAmmo and currentAmmo ~= math.huge and currentAmmo ~= -math.huge and currentAmmo >= 0 then
+if okAmmo and pendingAmmoNumber(currentAmmo) then
 return currentAmmo
 end
 return nil
 end
 local expectedAmmoRaw = arg._expectedAmmoRaw
-if type(expectedAmmoRaw) ~= "number" or expectedAmmoRaw ~= expectedAmmoRaw or expectedAmmoRaw == math.huge or expectedAmmoRaw == -math.huge or expectedAmmoRaw < 0 then
+if not pendingAmmoNumber(expectedAmmoRaw) then
 local okAmmo, ammo = pcall(arg.GetAmmo, arg)
-if okAmmo and type(ammo) == "number" and ammo == ammo and ammo ~= math.huge and ammo ~= -math.huge and ammo >= 0 then
+if okAmmo and pendingAmmoNumber(ammo) then
 return ammo
 end
 return nil
@@ -30496,10 +30498,12 @@ end
 
 index2.IsMagFull = function(arg)
 local okAmmo, ammo = pcall(function() return arg:GetAmmo() end)
-local maxAmmo = arg.MaxAmmo
-if not okAmmo or type(ammo) ~= "number" or ammo ~= ammo or ammo == math.huge or ammo == -math.huge then
+if not okAmmo or type(ammo) ~= "number" or ammo ~= ammo or ammo == -math.huge then
 return false
 end
+-- Unlimited ammo is never a reload candidate and is treated as full.
+if ammo == math.huge then return true end
+local maxAmmo = arg.MaxAmmo
 if type(maxAmmo) ~= "number" or maxAmmo ~= maxAmmo or maxAmmo == math.huge or maxAmmo == -math.huge then
 return false
 end
@@ -66276,7 +66280,7 @@ return ie.c
 end
 end
 do
-local function fn35() tbl17 .aE();local I= tbl17 .h6();local function l(W)I(W,"Enable Ragebot",{"Always","Toggle","Hold"},{"Ragebot"},true);W:AddToggle({Label="Prioritize Hackers",Config={"Ragebot","PrioritizeHackers"}});W:AddDropdown({Label="Target Priority",Options={"Default","Closest","LowestHealth"},Labels={LowestHealth="Lowest Health"},Config={"Ragebot","TargetPriority"}});W:AddDropdown({Label="Hitbox Selection",Tooltip="Body or Head target offset, matching the KHI2 Ragebot selector.",Options={"Body","Head"},Config={"Ragebot","AimOffset"}});local detectorToggle=W:AddToggle({Label="Detector",Tooltip="Detects confirmed abnormal RepRoot/Knife attack patterns. When disabled, detector-based countering is disabled and normal Ragebot targeting continues.",Config={"Ragebot","Detector","Enabled"}});local detectorGroup=W:AddGroup({Source=detectorToggle});detectorGroup:AddSlider({Label="Delay",Tooltip="Cooldown after a detector response expires or a pending pose restore completes before another response may start.",Min=0.01,Max=5,Step=0.01,Config={"Ragebot","Detector","Delay"}});detectorGroup:AddSlider({Label="Wait",Tooltip="Maximum response window for a confirmed detector counter-target.",Min=0.01,Max=2,Step=0.01,Config={"Ragebot","Detector","Wait"}});W:AddSlider({Label="Stability",Min=0,Max=1.5,Step=0.001,Config={"Ragebot","Stability"}});W:AddSlider({Label="Shoot Frames",Min=1,Max=5,Config={"Ragebot","ShootFrames"}});end;local function I_150(W)local N={"Primary","Secondary","Melee"};for P,P_151 in N,nil,nil do W:AddToggle({Label=string.format("%s Enabled",tostring(P_151)),Config={"Ragebot","Weapons","Enabled",P_151}});end;W:AddOrderedList({Label="Weapon Priority",Items=N,Default=N,Config={"Ragebot","Weapons","Priority"}});W:AddDropdown({Label="On Empty",Options={"Reload","Swap","SwapOrReload"},Labels={SwapOrReload="Swap or Reload"},Config={"Ragebot","Weapons","OnEmpty"}});W:AddDropdown({Label="Knife Mode",Tooltip="Crefy keeps the current Ragebot Knife strategy. Lite Knife uses the adapted SleepyHub Knife routine.",Options={"Crefy","Lite Knife"},Config={"Ragebot","KnifeMode"}});end;local function W(N,P)local a=N:AddGroup({Source=P,Option="ProjectileBreaker"});a:AddRangeSlider({Label="Forward Depth",Min=0,Max=10,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthForward"}});a:AddSlider({Label="Forward Frequency",Min=0,Max=20,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthForwardFrequency"}});a:AddRangeSlider({Label="Upward Depth",Min=0,Max=10,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthUp"}});a:AddSlider({Label="Upward Frequency",Min=0,Max=20,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthUpFrequency"}});a:AddSlider({Label="Reposition Interval (s)",Min=0.05,Max=2,Step=0.01,Config={"Ragebot","Evasion","ProjectileBreaker","RepositionInterval"}});a:AddToggle({Label="Fallback Character Origin",Config={"Ragebot","Evasion","ProjectileBreaker","FallbackAnchorFromCharacter"}});a:AddSlider({Label="Fallback Radius",Min=5,Max=100000000,Config={"Ragebot","Evasion","ProjectileBreaker","FallbackBaseRadius"}});a:AddSlider({Label="Fallback Random Factor",Min=0,Max=1,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","FallbackRadiusRandomFactor"}});end;local function N(P)
+local function fn35() tbl17 .aE();local I= tbl17 .h6();local function l(W)I(W,"Enable Ragebot",{"Always","Toggle","Hold"},{"Ragebot"},true);W:AddToggle({Label="Prioritize Hackers",Config={"Ragebot","PrioritizeHackers"}});W:AddDropdown({Label="Target Priority",Options={"Default","Closest","LowestHealth"},Labels={LowestHealth="Lowest Health"},Config={"Ragebot","TargetPriority"}});local hitboxSelection=W:AddDropdown({Label="Hitbox Selection",Tooltip="Body or Head target offset, matching the KHI2 Ragebot selector.",Options={"Body","Head"},Config={"Ragebot","AimOffset"}});local headOffsetGroup=W:AddGroup({Source=hitboxSelection,Option="Head"});headOffsetGroup:AddSlider({Label="Head Offset",Tooltip="Vertical offset from the selected Head hitbox. Positive values move the aim point upward; negative values move it downward.",Min=-10,Max=15,Step=0.01,Config={"Ragebot","HeadOffset"}});local detectorToggle=W:AddToggle({Label="Detector",Tooltip="Detects confirmed abnormal RepRoot/Knife attack patterns. When disabled, detector-based countering is disabled and normal Ragebot targeting continues.",Config={"Ragebot","Detector","Enabled"}});local detectorGroup=W:AddGroup({Source=detectorToggle});detectorGroup:AddSlider({Label="Delay",Tooltip="Cooldown after a detector response expires or a pending pose restore completes before another response may start.",Min=0.01,Max=5,Step=0.01,Config={"Ragebot","Detector","Delay"}});detectorGroup:AddSlider({Label="Wait",Tooltip="Maximum response window for a confirmed detector counter-target.",Min=0.01,Max=2,Step=0.01,Config={"Ragebot","Detector","Wait"}});W:AddSlider({Label="Stability",Min=0,Max=1.5,Step=0.001,Config={"Ragebot","Stability"}});W:AddSlider({Label="Shoot Frames",Min=1,Max=5,Config={"Ragebot","ShootFrames"}});end;local function I_150(W)local N={"Primary","Secondary","Melee"};for P,P_151 in N,nil,nil do W:AddToggle({Label=string.format("%s Enabled",tostring(P_151)),Config={"Ragebot","Weapons","Enabled",P_151}});end;W:AddOrderedList({Label="Weapon Priority",Items=N,Default=N,Config={"Ragebot","Weapons","Priority"}});W:AddDropdown({Label="On Empty",Options={"Reload","Swap","SwapOrReload"},Labels={SwapOrReload="Swap or Reload"},Config={"Ragebot","Weapons","OnEmpty"}});W:AddDropdown({Label="Knife Mode",Tooltip="Crefy keeps the current Ragebot Knife strategy. Lite Knife uses the adapted SleepyHub Knife routine.",Options={"Crefy","Lite Knife"},Config={"Ragebot","KnifeMode"}});end;local function W(N,P)local a=N:AddGroup({Source=P,Option="ProjectileBreaker"});a:AddRangeSlider({Label="Forward Depth",Min=0,Max=10,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthForward"}});a:AddSlider({Label="Forward Frequency",Min=0,Max=20,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthForwardFrequency"}});a:AddRangeSlider({Label="Upward Depth",Min=0,Max=10,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthUp"}});a:AddSlider({Label="Upward Frequency",Min=0,Max=20,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","DepthUpFrequency"}});a:AddSlider({Label="Reposition Interval (s)",Min=0.05,Max=2,Step=0.01,Config={"Ragebot","Evasion","ProjectileBreaker","RepositionInterval"}});a:AddToggle({Label="Fallback Character Origin",Config={"Ragebot","Evasion","ProjectileBreaker","FallbackAnchorFromCharacter"}});a:AddSlider({Label="Fallback Radius",Min=5,Max=100000000,Config={"Ragebot","Evasion","ProjectileBreaker","FallbackBaseRadius"}});a:AddSlider({Label="Fallback Random Factor",Min=0,Max=1,Step=0.1,Config={"Ragebot","Evasion","ProjectileBreaker","FallbackRadiusRandomFactor"}});end;local function N(P)
 local voidSpamRestoreRetryToken = 0
 local voidSpamToggle=P:AddToggle({Label="Void Spam",Tooltip="Cycles between a continuous attack window and a short hidden server-position window.",Config={"Ragebot","VoidSpam","Enabled"},OnChanged=function(enabled)
     if enabled == false then
@@ -68732,7 +68736,25 @@ undergroundController.ApplyToRagebotCFrame = function(cframe, clientCFrame, weap
 if typeof(cframe) ~= "CFrame" then
 return cframe
 end
-if not undergroundEnabled or not undergroundRagebotIntegrated then
+if not undergroundEnabled then
+return cframe + RAGEBOT_NORMAL_SERVER_OFFSET
+end
+
+local translocateActive = false
+pcall(function()
+    translocateActive = v115.Data.Ragebot.Evasion.Mode == "Translocate"
+end)
+if weaponKind == "Knife" and not translocateActive then
+    if undergroundRagebotIntegrated then
+        if typeof(clientCFrame) == "CFrame" and not ragebotPoseRestoreGateIsActive() then
+            undergroundLastClientCFrame = clientCFrame
+        end
+        undergroundLastServerCFrame = cframe
+    end
+    return cframe + Vector3.zero
+end
+
+if not undergroundRagebotIntegrated then
 return cframe + RAGEBOT_NORMAL_SERVER_OFFSET
 end
 if typeof(clientCFrame) == "CFrame" and not ragebotPoseRestoreGateIsActive() then
@@ -72377,7 +72399,10 @@ local aimPrediction = Vector3.new(headVelocity.X, 0, headVelocity.Z) * 0.035
 if aimPrediction.Magnitude > 0.35 then
     aimPrediction = aimPrediction.Unit * 0.35
 end
-local aimOffset = (ragebot.AimOffset == "Head" and Vector3.new(0, 1.5, 0) or v119) + aimPrediction
+local configuredHeadOffset = tonumber(ragebot.HeadOffset)
+if not fakePositionFiniteNumber(configuredHeadOffset) then configuredHeadOffset = 1.5 end
+configuredHeadOffset = math.clamp(configuredHeadOffset, -10, 15)
+local aimOffset = (ragebot.AimOffset == "Head" and Vector3.new(0, configuredHeadOffset, 0) or v119) + aimPrediction
 local predictedHitboxPosition = hitboxHead.Position + aimPrediction
 if arg._gluedPart ~= nil and arg._gluedPart ~= arg5 then
 arg:ClearTeleport()
@@ -72541,6 +72566,14 @@ local okSend, sendError = pcall(function()
                 error("ammo empty before Void Spam shot")
             end
             requestedAmmoBefore = ammoBefore
+        elseif ammoBefore == math.huge then
+            local okAmmoBased, isAmmoBased = pcall(function() return arg4:IsAmmoBased() end)
+            if not okAmmoBased or isAmmoBased ~= true then
+                error("infinite ammo value was not confirmed by an ammo-based weapon")
+            end
+            -- Unlimited-ammo weapons are valid shot candidates. Use the bounded
+            -- ShotRequestCount ACK path because their ammo value never decreases.
+            requestedAmmoBefore = nil
         else
             local okAmmoBased, isAmmoBased = pcall(function() return arg4:IsAmmoBased() end)
             if not okAmmoBased or isAmmoBased ~= false then
@@ -73048,16 +73081,30 @@ if not orientationOk or not fakePositionFiniteNumber(v121)
     end)
     return fallbackCFrame, nil, nil, false, nil
 end
-local v120 = arg._partGlue:Acquire(gluedOurPart, hitboxHead)
-if typeof(v120) ~= "CFrame" then
--- Acquire can fail transiently while PartGlue restores its PhysicsRepRootRef.
--- Keep Knife's target angle alive during this short failure instead of replacing
--- it with the general defensive angle while the backstab sequence is primed.
-if not isKnifeItem then arg:ResetState() end
-return gluedOurPart ~= nil and gluedOurPart.CFrame or nil,
-    isKnifeItem and fn37(v121, v122) or nil, nil, false, nil
+local acquireOk, v120 = pcall(function()
+    return arg._partGlue:Acquire(gluedOurPart, hitboxHead)
+end)
+local partGlueReady = acquireOk and typeof(v120) == "CFrame"
+if not partGlueReady then
+    if not (isKnifeItem and selectedKnifeMode == "Lite Knife") then
+        if not acquireOk then error(v120) end
+        if not isKnifeItem then arg:ResetState() end
+        return gluedOurPart ~= nil and gluedOurPart.CFrame or nil,
+            isKnifeItem and fn37(v121, v122) or nil, nil, false, nil
+    end
+    local fallbackGlueCFrame = nil
+    pcall(function()
+        if gluedOurPart ~= nil and gluedOurPart:IsA("BasePart") then
+            fallbackGlueCFrame = gluedOurPart.CFrame
+        end
+    end)
+    if typeof(fallbackGlueCFrame) ~= "CFrame" then
+        fallbackGlueCFrame = rootPart.CFrame
+    end
+    v120 = fallbackGlueCFrame
+else
+    arg._gluedOurPart = gluedOurPart
 end
-arg._gluedOurPart = gluedOurPart
 local n
 
 if flag19 then
@@ -73168,7 +73215,7 @@ if isKnife and selectedKnifeMode == "Lite Knife" then
     local meleeShootFrames = tonumber(ragebot.ShootFrames) or 1
     if not ragebotLiteKnifeFiniteNumber(meleeShootFrames) then meleeShootFrames = 1 end
     meleeShootFrames = math.clamp(meleeShootFrames, 1, 5)
-    local canShoot = arg._shootLock:ShouldFire(arg5 == true, meleeDt * meleeShootFrames)
+    local canShoot = partGlueReady and arg._shootLock:ShouldFire(arg5 == true, meleeDt * meleeShootFrames) or false
     local action = nil
 
     if canShoot then
@@ -74392,7 +74439,7 @@ ammo = fallbackAmmo
 end
 end
 if not okAmmo then return false end
-if ammoBased and (type(ammo) ~= "number" or ammo ~= ammo or ammo == math.huge or ammo == -math.huge or ammo < 0) then
+if ammoBased and (type(ammo) ~= "number" or ammo ~= ammo or ammo == -math.huge or ammo < 0) then
 return false
 end
 return true, ammoBased, ammo
@@ -75020,6 +75067,24 @@ local function ragebotLiteKnifeModeSelected()
     local data = type(v115) == "table" and v115.Data or nil
     local ragebot = type(data) == "table" and data.Ragebot or nil
     return type(ragebot) == "table" and rawget(ragebot, "KnifeMode") == "Lite Knife"
+end
+
+local function ragebotShouldPreservePlannedCFrame(owner, plannedCFrame)
+    if typeof(plannedCFrame) ~= "CFrame" then return false end
+    if ragebotLiteKnifeModeSelected() and owner._knifeActionExpected == true then
+        return true
+    end
+    local data = type(v115) == "table" and v115.Data or nil
+    local ragebot = type(data) == "table" and data.Ragebot or nil
+    local voidConfig = type(ragebot) == "table" and ragebot.VoidSpam or nil
+    local state = rawget(_G, "__cfRagebotVoidSpamState")
+    if type(voidConfig) ~= "table" or voidConfig.Enabled ~= true or type(state) ~= "table" then
+        return false
+    end
+    local activeUntil = tonumber(state.activeUntil)
+    return state.phase == "hide" and type(activeUntil) == "number"
+        and activeUntil == activeUntil and activeUntil ~= math.huge and activeUntil ~= -math.huge
+        and os.clock() < activeUntil
 end
 
 local function fn36()
@@ -77018,7 +77083,8 @@ end
 local counterHoldUntil = tonumber(arg._repRootTranslocateBlockUntil) or 0
 local counterRestoreVerifiedAt = tonumber(arg._repRootCounterRestoreVerifiedAt)
 local counterHoldCFrame = arg._repRootCounterHoldCFrame
-if arg._repRootCounterRestorePending ~= true
+local preservePlannedCFrame = ragebotShouldPreservePlannedCFrame(arg, v131.CFrame)
+if not preservePlannedCFrame and arg._repRootCounterRestorePending ~= true
     and type(counterRestoreVerifiedAt) == "number"
     and counterRestoreVerifiedAt == counterRestoreVerifiedAt
     and counterRestoreVerifiedAt ~= math.huge and counterRestoreVerifiedAt ~= -math.huge
@@ -77411,9 +77477,15 @@ return fn36()
 end
 
 local okAmmo, ammo = pcall(function() return reloadGun:GetAmmo() end)
+if okAmmo and ammo == math.huge then
+    -- The equipped gun has switched to an unlimited-ammo state. Any old
+    -- depletion/reload transaction is stale and must not hold Ragebot.
+    ragebotSafeClearReloadTransport(arg)
+    return nil
+end
 local okReserve, reserve = pcall(function() return reloadGun:GetAmmoReserve() end)
-local validAmmo = okAmmo and type(ammo) == "number" and ammo == ammo and ammo ~= math.huge and ammo ~= -math.huge and ammo >= 0
-local validReserve = okReserve and type(reserve) == "number" and reserve == reserve and reserve ~= math.huge and reserve ~= -math.huge and reserve >= 0
+local validAmmo = okAmmo and type(ammo) == "number" and ammo == ammo and ammo ~= -math.huge and ammo >= 0
+local validReserve = okReserve and type(reserve) == "number" and reserve == reserve and reserve ~= -math.huge and reserve >= 0
 if not validAmmo or not validReserve then
 return transientReadFailure("ammo/reserve", (not validAmmo and ammo) or reserve)
 end
@@ -77935,12 +78007,24 @@ elseif itemBehaviors ~= nil then
     end
 end
 
+local translocateActive = false
+pcall(function()
+    translocateActive = ragebotData.Evasion.Mode == "Translocate"
+end)
+
+local voidSpamTransformEnabled = voidSpamEnabledForRoll
+    and (weaponKind ~= "Knife" or translocateActive)
+if weaponKind == "Knife" and not translocateActive and type(voidSpamState) == "table"
+    and voidSpamState.voidSpamTransformApplied == true then
+    ragebotRequestVoidSpamTransformRestore()
+end
+
 -- Void Spam uses +4 studs on its own. When Underground is integrated,
 -- Underground wins: the effective baseline is -4 studs for this combined mode.
 -- Melee already receives -4 from ApplyToRagebotCFrame, so do not double it.
 local RAGEBOT_VOID_SPAM_Y_OFFSET = 4
 local RAGEBOT_UNDERGROUND_Y_OFFSET = -4
-if voidSpamEnabledForRoll and (weaponKind == "Gun" or weaponKind == "Melee") then
+if voidSpamTransformEnabled and (weaponKind == "Gun" or weaponKind == "Melee") then
     if undergroundIntegrated then
         voidSpamBaseCFrame = cframe + Vector3.new(0, RAGEBOT_UNDERGROUND_Y_OFFSET, 0)
         if weaponKind == "Melee" then
@@ -77956,7 +78040,7 @@ if voidSpamEnabledForRoll and (weaponKind == "Gun" or weaponKind == "Melee") the
 end
 
 local function applyVoidSpamSideRoll(value, baseValue)
-    if voidSpamEnabledForRoll and typeof(value) == "CFrame" and type(voidSpamState) == "table" then
+    if voidSpamTransformEnabled and typeof(value) == "CFrame" and type(voidSpamState) == "table" then
         local base = typeof(baseValue) == "CFrame" and baseValue or voidSpamBaseCFrame
         if voidSpamState._voidSpamTransformRestorePending == true then
             local restored = ragebotRequestVoidSpamTransformRestore()
@@ -78003,7 +78087,8 @@ if voidSpamConfigured and type(voidSpamState) == "table" and not voidSpamSuppres
     ragebotVoidSpamAdvancePhase(voidSpamState, now, phaseAttack, phaseHide)
     activeUntil = tonumber(voidSpamState.activeUntil) or 0
     activeUntilValid = activeUntil == activeUntil and activeUntil ~= math.huge and activeUntil ~= -math.huge
-    local fakePositionActive = voidSpamState.phase == "hide"
+    local fakePositionActive = voidSpamTransformEnabled
+        and voidSpamState.phase == "hide"
         and activeUntilValid and now < activeUntil
     if fakePositionActive then
         -- Hide shares Evasion Random's BaseRadius / RadiusRandomFactor / Character
@@ -78021,7 +78106,7 @@ if voidSpamConfigured and type(voidSpamState) == "table" and not voidSpamSuppres
             and targetZ ~= math.huge and targetZ ~= -math.huge
         local cachedHideYOffset = tonumber(voidSpamState.fakePositionHideYOffset)
         local cachedYOffsetValid = cachedHideYOffset == 0 or cachedHideYOffset == -24
-        local cachedHideStateCompatible = voidSpamState.fakePositionSafetyVersion == 3
+        local cachedHideStateCompatible = voidSpamState.fakePositionSafetyVersion == 4
             and voidSpamState.fakePositionHideUndergroundIntegrated == undergroundIntegrated
             and cachedYOffsetValid
         if voidSpamState.fakePositionTargetReady == true and targetIsFinite and cachedHideStateCompatible then
@@ -78122,9 +78207,14 @@ if voidSpamConfigured and type(voidSpamState) == "table" and not voidSpamSuppres
                 return true
             end
 
-            local function pickSafeDestination(centerX, centerZ)
-                for _ = 1, 12 do
-                    local radius = hideRandom:NextNumber(baseRadius, radiusMax)
+            local function pickSafeDestination(centerX, centerZ, minRadius, maxRadius, attempts)
+                minRadius = tonumber(minRadius) or baseRadius
+                maxRadius = tonumber(maxRadius) or radiusMax
+                attempts = math.clamp(math.floor(tonumber(attempts) or 12), 1, 96)
+                if minRadius ~= minRadius or minRadius < 0 then minRadius = 0 end
+                if maxRadius ~= maxRadius or maxRadius < minRadius then maxRadius = minRadius end
+                for _ = 1, attempts do
+                    local radius = hideRandom:NextNumber(minRadius, maxRadius)
                     local angle = hideRandom:NextNumber(0, math.pi * 2)
                     local x = centerX + math.cos(angle) * radius
                     local z = centerZ + math.sin(angle) * radius
@@ -78136,20 +78226,31 @@ if voidSpamConfigured and type(voidSpamState) == "table" and not voidSpamSuppres
             end
 
             targetX, targetZ = pickSafeDestination(anchorX, anchorZ)
-            if (targetX == nil or targetZ == nil) and not anchorFromCharacter then
-                -- Character Origin off still prefers the world-origin ring, but
-                -- if that area has no safe landing point, retry around the live
-                -- character instead of teleporting into an unmapped/kill region.
-                targetX, targetZ = pickSafeDestination(hidePosition.X, hidePosition.Z)
+            local function hasHideDisplacement(x, z)
+                if type(x) ~= "number" or type(z) ~= "number" then return false end
+                local dx, dz = x - hidePosition.X, z - hidePosition.Z
+                return dx * dx + dz * dz >= 16
+            end
+            if targetX == nil or targetZ == nil or not hasHideDisplacement(targetX, targetZ) then
+                -- The previous fallback repeated the configured 100-150 stud
+                -- ring near the character. If the map has no safe point that far
+                -- away, it silently chose the current coordinates and Hide only
+                -- paused firing. Retry a bounded local ring (4-36 studs) instead.
+                targetX, targetZ = pickSafeDestination(hidePosition.X, hidePosition.Z, 4, 36, 72)
             end
             if targetX == nil or targetZ == nil then
-                -- Last-resort safe fallback: keep the horizontal position rather
-                -- than selecting an unchecked point. If even the current location
-                -- is unsafe/unknown at the lowered Hide height, disable the -24
-                -- vertical move for this phase to avoid entering a kill floor.
+                -- Last-resort safe fallback: never invent an unchecked landing
+                -- point. When Underground owns the vertical offset this may mean
+                -- no movement is possible; report that instead of silently making
+                -- Hide look successful while only the shot gate is active.
                 targetX, targetZ = hidePosition.X, hidePosition.Z
                 if not isSafeHideDestination(targetX, targetZ) then
                     hideYOffset = 0
+                end
+                local warningAt = tonumber(voidSpamState.nextHidePositionWarningAt) or 0
+                if hideYOffset == 0 and now >= warningAt then
+                    voidSpamState.nextHidePositionWarningAt = now + 5
+                    warn("[Ragebot] Void Spam Hide could not find a safe alternate horizontal position; Hide movement is unavailable for this phase.")
                 end
             end
 
@@ -78157,7 +78258,7 @@ if voidSpamConfigured and type(voidSpamState) == "table" and not voidSpamSuppres
             voidSpamState.fakePositionTargetZ = targetZ
             voidSpamState.fakePositionHideYOffset = hideYOffset
             voidSpamState.fakePositionHideUndergroundIntegrated = undergroundIntegrated
-            voidSpamState.fakePositionSafetyVersion = 3
+            voidSpamState.fakePositionSafetyVersion = 4
             voidSpamState.fakePositionTargetReady = true
         end
 
@@ -78310,12 +78411,14 @@ pcall(function()
 end)
 local holdRootMatches = arg._repRootCounterHoldRootPart ~= nil
     and currentHoldRootPart == arg._repRootCounterHoldRootPart
+local preservePlannedCFrame = ragebotShouldPreservePlannedCFrame(arg, cFrame)
 
 if cFrame == nil or arg3 == nil or shouldSkipDefense then
 local holdCFrame = arg._repRootCounterHoldCFrame
 local holdUntil = tonumber(arg._repRootTranslocateBlockUntil) or 0
 local restoreVerifiedAt = tonumber(arg._repRootCounterRestoreVerifiedAt)
-local useVerifiedCounterHold = arg._repRootCounterRestorePending ~= true
+local useVerifiedCounterHold = not preservePlannedCFrame
+    and arg._repRootCounterRestorePending ~= true
     and holdRootMatches
     and typeof(holdCFrame) == "CFrame"
     and type(restoreVerifiedAt) == "number"
@@ -78347,7 +78450,8 @@ local v130 = v129(arg4.ItemBehaviors)
 local holdCFrame = arg._repRootCounterHoldCFrame
 local holdUntil = tonumber(arg._repRootTranslocateBlockUntil) or 0
 local restoreVerifiedAt = tonumber(arg._repRootCounterRestoreVerifiedAt)
-local useVerifiedCounterHold = arg._repRootCounterRestorePending ~= true
+local useVerifiedCounterHold = not preservePlannedCFrame
+    and arg._repRootCounterRestorePending ~= true
     and holdRootMatches
     and typeof(holdCFrame) == "CFrame"
     and type(restoreVerifiedAt) == "number"
