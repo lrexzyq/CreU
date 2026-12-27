@@ -1,0 +1,89 @@
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local flags = {
+	DFFlagDebugPauseVoxelizer = "True",
+	DFFlagTextureQualityOverrideEnabled = "True",
+	DFIntCSGLevelOfDetailSwitchingDistance = "250",
+	DFIntCSGLevelOfDetailSwitchingDistanceL12 = "250",
+	DFIntCSGLevelOfDetailSwitchingDistanceL23 = "250",
+	DFIntCSGLevelOfDetailSwitchingDistanceL34 = "250",
+	DFIntCSGLevelOfDetailSwitchingDistanceStatic = "0",
+	DFIntDebugFRMQualityLevelOverride = "1",
+	DFIntTaskSchedulerTargetFps = "9999",
+	DFIntTextureQualityOverride = "1",
+	FFlagDebugGraphicsPreferD3D11 = "True",
+	FFlagDebugSkyGray = "True",
+	FFlagHandleAltEnterFullscreenManually = "False",
+	FIntDebugForceMSAASamples = "1",
+}
+
+local function strip(name)
+	return name:gsub("^DFFlag", ""):gsub("^FFlag", ""):gsub("^DFInt", ""):gsub("^FInt", "")
+end
+
+local function setFlags()
+	local fn = (typeof(setfflag) == "function" and setfflag) or (typeof(setFFlag) == "function" and setFFlag)
+	if not fn then return end
+	for k, v in pairs(flags) do
+		pcall(fn, k, v)
+		pcall(fn, strip(k), v)
+	end
+end
+
+local function killObj(v)
+	if v:IsA("PostEffect") or v:IsA("Atmosphere") then
+		pcall(function() v.Enabled = false end)
+	elseif v:IsA("Sky") then
+		pcall(function() v.Parent = nil end)
+	end
+end
+
+local function apply()
+	pcall(function()
+		UserSettings():GetService("UserGameSettings").SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+	end)
+
+	pcall(function()
+		Lighting.GlobalShadows = false
+		Lighting.EnvironmentDiffuseScale = 0
+		Lighting.EnvironmentSpecularScale = 0
+		Lighting.Brightness = 1
+	end)
+
+	for _, c in ipairs(Lighting:GetChildren()) do
+		killObj(c)
+	end
+
+	local t = Workspace:FindFirstChildOfClass("Terrain")
+	if t then
+		pcall(function()
+			t.WaterWaveSize = 0
+			t.WaterWaveSpeed = 0
+			t.WaterReflectance = 0
+			t.WaterTransparency = 1
+		end)
+	end
+end
+
+setFlags()
+apply()
+
+task.spawn(function()
+	Lighting.DescendantAdded:Connect(function(v)
+		killObj(v)
+		pcall(function() Lighting.GlobalShadows = false end)
+	end)
+
+	UserInputService.WindowFocused:Connect(apply)
+
+	task.delay(0.35, apply)
+
+	local conn
+	conn = RunService.RenderStepped:Connect(function()
+		conn:Disconnect()
+		apply()
+	end)
+end)
